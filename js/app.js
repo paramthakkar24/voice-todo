@@ -326,6 +326,9 @@
           errorStreak = 0;
           if (peakLevel && peakLevel < QUIET_LEVEL) noteQuiet(); // heard, but very softly
           else quietStreak = 0;
+          // how sure the recognizer is, and how loud it was: used to ignore background voices
+          finals.forEach(function (f) { var c = f[0] && f[0].confidence; if (c > 0) heldConf = Math.min(heldConf, c); });
+          heldPeak = Math.max(heldPeak, peakLevel);
           peakLevel = 0;
           holdSpeech(text.trim());
         }
@@ -334,6 +337,7 @@
     r.onerror = function (event) { onRecognitionError(event.error); };
     r.onend = function () {
       recognizing = false;
+      if (pttFlush) finishFlush();
       updateMicButton();
       if (wantListening && (!speaking || bargeIn)) scheduleRestart();
     };
@@ -472,15 +476,64 @@
   function holdSpeech(text) {
     heldSpeech = heldSpeech ? heldSpeech + ' ' + text : text;
     showHeard('…', true);
+    if (pttFlush) { finishFlush(); return; }     // released the key: no need to wait for more
     restartHold();
+  }
+
+  var pttFlush = false, pttStopAfter = false, flushTimer = null, pttUtterance = false;
+  /** The user let go of Space / the mic: get the last words from the recognizer and act on them now. */
+  function flushNow(stopAfter) {
+    pttFlush = true; pttStopAfter = stopAfter; pttUtterance = true;
+    clearTimeout(flushTimer);
+    flushTimer = setTimeout(finishFlush, 1200);   // in case the recognizer sends nothing more
+    if (recognition && recognizing) { try { recognition.stop(); } catch (e) { finishFlush(); } }
+    else finishFlush();
+  }
+  function finishFlush() {
+    if (!pttFlush) return;
+    pttFlush = false;
+    clearTimeout(flushTimer);
+    releaseSpeech();
+    pttUtterance = false;
+    if (pttStopAfter) {
+      wantListening = false;
+      clearTimeout(restartTimer);
+      releaseMic();
+      if (!speaking) setStatus('idle');
+      updateMicButton();
+    }
   }
   function restartHold() { clearTimeout(holdTimer); holdTimer = setTimeout(releaseSpeech, pauseMs()); }
   function releaseSpeech() {
     clearTimeout(holdTimer);
     holdTimer = null;
-    var t = heldSpeech;
-    heldSpeech = '';
-    if (t) onFinalSpeech(t);
+    var t = heldSpeech, conf = heldConf, peak = heldPeak;
+    heldSpeech = ''; heldConf = 1; heldPeak = 0;
+    if (!t) return;
+    if (!pttUtterance && isBackground(t, conf, peak)) {
+      showHeard(L('bgIgnored'), false);
+      ui.heard.title = 'Heard: ' + t;
+      return;
+    }
+    onFinalSpeech(t);
+  }
+
+  /*
+   * Someone talking in the background, a TV, a fan: the recognizer hears it too. Such speech is usually much
+   * quieter than the user's own voice (measured from the mic) and comes with low recognizer confidence.
+   * It is ignored unless it is a clear command; it never becomes a new task. (Push-to-talk is never filtered.)
+   */
+  var heldConf = 1, heldPeak = 0, userLevel = 0;
+  function isBackground(text, conf, peak) {
+    if (window.VT_SETTINGS && window.VT_SETTINGS.bgFilter === false) return false;
+    var quiet = userLevel > 0 && peak > 0 && peak < userLevel * 0.45;
+    var unsure = conf < 0.55;
+    var cmd;
+    try { cmd = assistant.parse(text); } catch (e) { cmd = { intent: 'unknown' }; }
+    var known = cmd.intent && cmd.intent !== 'unknown' && cmd.intent !== 'empty';
+    var bg = assistant.hasPending() || known ? (quiet && conf < 0.35) : (quiet || unsure && conf > 0);
+    if (!bg && known && peak > 0) userLevel = userLevel ? userLevel * 0.8 + peak * 0.2 : peak;   // learn how loud the user is
+    return bg;
   }
 
   function stopListening(silent) {
@@ -849,20 +902,46 @@
   setInterval(checkIn, (window.VT_SETTINGS && window.VT_SETTINGS.checkMs) || 30000);
   setTimeout(checkIn, 1500);
 
+  /*
+   * Tap Space (or the mic) to start / stop listening. Hold it while you talk (push-to-talk): only that moment is
+   * heard, so people talking nearby and a noisy room between commands are never picked up, and what you said is
+   * acted on the moment you let go.
+   */
+  var HOLD_MS = 450, pressAt = 0, pressWasListening = false;
+  function pressStart() {
+    if (pressAt || ui.mic.disabled) return;
+    pressAt = Date.now();
+    pressWasListening = wantListening;
+    if (!wantListening) startListening();
+  }
+  function pressEnd() {
+    if (!pressAt) return;
+    var held = Date.now() - pressAt;
+    pressAt = 0;
+    if (held >= HOLD_MS) flushNow(!pressWasListening);   // push-to-talk: act now
+    else if (pressWasListening) stopListening(false);   // a tap while listening: stop
+  }
+
   document.addEventListener('keydown', function (e) {
     if (e.code === 'Space' || e.key === ' ') {
       e.preventDefault();
-      if (!e.repeat && !ui.mic.disabled) { lastKeyToggle = Date.now(); toggleListening(); }
+      if (!e.repeat) { lastKeyToggle = Date.now(); pressStart(); }
     } else if (e.key === 'Escape' && wantListening) {
       e.preventDefault();
       stopListening(false);
     }
   });
-  document.addEventListener('keyup', function (e) { if (e.code === 'Space' || e.key === ' ') e.preventDefault(); });
+  document.addEventListener('keyup', function (e) {
+    if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); pressEnd(); }
+  });
 
+  ui.mic.addEventListener('pointerdown', function (e) { if (e.button === 0) { ui.mic.setPointerCapture && ui.mic.setPointerCapture(e.pointerId); pressStart(); } });
+  ui.mic.addEventListener('pointerup', pressEnd);
+  ui.mic.addEventListener('pointercancel', pressEnd);
   ui.mic.addEventListener('click', function (e) {
-    if (e.detail === 0 && Date.now() - lastKeyToggle < 700) return; // keyboard-triggered click already handled
-    toggleListening();
+    if (e.detail > 0) return;                                          // a mouse / touch press, handled above
+    if (Date.now() - lastKeyToggle < 700) return;                      // keyboard-triggered click already handled
+    toggleListening();                                                 // Enter on the focused button
   });
 
   /* ---------- language switching ---------- */

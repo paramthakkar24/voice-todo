@@ -114,6 +114,10 @@ After 5 PM the assistant says "Reminder: tomorrow is a holiday from "Work" (Sund
   is still talking, instead of waiting about a second for its final result.
 - Speakers: the waveform's microphone stream has automatic gain control off (on Windows it can lower the mic level while
   audio plays), and replies are a little faster and quieter to cut echo. Questions no longer end with "say yes or no".
+- Noisy room (people talking, TV, fan): **hold Space** (or press and hold the mic button) while you speak, and let go
+  when done. Only that moment is heard, and it acts the instant you let go. A tap still starts / stops continuous listening.
+- In continuous listening, speech that is much quieter than your usual voice and has low recognizer confidence is
+  ignored ("ignored a background voice" is shown); background talk never becomes a new task.
 - You can interrupt: it keeps listening while it talks. Start speaking (e.g. "tomorrow" in the middle of "When should I
   set it for?…") and it stops talking at once and acts on what you said. Its own voice coming back through the speakers
   is ignored (words matching what it is saying right now). Headphones work best.
