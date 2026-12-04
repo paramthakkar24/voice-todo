@@ -65,6 +65,13 @@
       .replace(/\bto-do\b/gi, 'todo')
       .replace(/\bremainders?\b/gi, 'reminder')
       .replace(/\bto do list\b/gi, 'todo list')
+      // "end of day", "EOD", "after lunch", "half past 5", "quarter past / to 6"
+      .replace(/\b(?:by\s+)?(?:the\s+)?(?:end of (?:the )?day|eod|close of business|cob)\b/gi, 'at 6 pm')
+      .replace(/\bafter lunch\b/gi, 'at 2 pm')
+      .replace(/\b(?:before lunch|late morning)\b/gi, 'at 11 am')
+      .replace(/\bhalf past (\d{1,2})\b/gi, '$1:30')
+      .replace(/\bquarter past (\d{1,2})\b/gi, '$1:15')
+      .replace(/\bquarter to (\d{1,2})\b/gi, function (m, h) { var n = +h - 1 || 12; return n + ':45'; })
       .replace(/\s+/g, ' ')
       .trim()
       .replace(/[.!?,;:।॥]+$/, '')
@@ -898,7 +905,7 @@
   function isYesEnglish(text) {
     var t = clean(text).toLowerCase().replace(/[,.!]/g, '');
     if (wordCount(t) > 6) return false;
-    return /^(?:yes|yeah|yea|yep|yup|ya|yas|yess|yesh|yaa|yah|es|yes yes|sure|shoor|ok|okay|okey|ohk|confirm|confirmed|correct|right|affirmative|absolutely|definitely|of course|do it|go ahead|please do|i'm sure|i am sure|delete it|add it|that's right|that is right|sounds good)\b/.test(t) && !/\b(?:no|not|don't)\b/.test(t);
+    return /^(?:yes|yeah|yea|yep|yup|ya|yas|yess|yesh|yaa|yah|es|yes yes|sure|shoor|ok|okay|okey|ohk|confirm|confirmed|correct|right|affirmative|absolutely|definitely|of course|do it|go ahead|please do|i'm sure|i am sure|delete it|add it|that's right|that is right|sounds good|alright|all right|fine|why not|sure thing|yes sure|go for it|perfect|great|good|exactly|true|agreed|done deal|ji haan|ha ji)\b/.test(t) && (!/\b(?:no|not|don't)\b/.test(t) || /^why not\b/.test(t));
   }
 
   function isNo(text) {
@@ -910,7 +917,7 @@
   function isNoEnglish(text) {
     var t = clean(text).toLowerCase().replace(/[,.!]/g, '');
     if (wordCount(t) > 6) return false;
-    return /^(?:no|nope|nah|cancel|don't|do not|stop|never ?mind|forget it|keep it|abort|negative|not now|wait|leave it|skip it|skip)\b/.test(t);
+    return /^(?:no|nope|nah|cancel|don't|do not|dont|stop|never ?mind|forget it|keep it|abort|negative|not now|leave it|skip it|skip|not really|no way|not at all|not yet|wrong|incorrect|false|nothing|not this|none)\b/.test(t);
   }
 
   /* ---------- create drafts ---------- */
@@ -1053,8 +1060,252 @@
   function dayCount(w) { return /^\d+$/.test(w) ? +w : DAY_WORDS[String(w).toLowerCase()] || 0; }
   // "when is my next holiday?", "next day off", "chhutti kab hai", "agli chhutti"
   var NEXT_OFF = /(?:^|\s)(?:(?:next|upcoming|coming)\s+(?:holiday|holidays|day off|days off|off day|off days|chhutti|leave)|(?:when|kab)\b.*\b(?:holiday|holidays|chhutti|day off|off)\b|(?:holiday|holidays|chhutti|chutti)\s+kab|agli\s+chhutti|अगली छुट्टी|छुट्टी कब|આગામી રજા|રજા ક્યારે)/i;
+  /* ---------- finding tasks, done / not done, undo, what's next ---------- */
+
+  // "undo", "undo that", "go back", "revert"
+  var UNDO_RE = /^(?:undo|undo (?:that|it|this|the last (?:one|thing|change|step|action))|go back|revert(?: that| it)?|oops,? undo(?: that)?|take that back)$/i;
+  // "what's my next task?", "what's next", "what should I do now?"
+  var NEXT_TASK_RE = /^(?:what(?:'s| is)?\s+(?:my\s+)?next(?:\s+task)?|what(?:'s| is)? next(?: on my list)?|next task|what do i have next|what should i do (?:now|next)|what(?:'s| is) coming up(?: next)?)$/i;
+  // "find …", "search for …", "show me …", "look for …", "where is …"
+  var FIND_RE = /^(?:find|search(?:\s+for)?|look\s+for|look\s+up|show(?:\s+me)?|list|where(?:'s|\s+is|\s+are)?)\s+(.*)$/i;
+  var DAY_WORD_RE = /(?:^|\s)(today|today's|todays|tonight|tomorrow|tomorrow's|tomorrows|yesterday|this week|next week|this weekend|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?=\s|$)/i;
+
+  /** Filters inside a find request: status, day, time, kind; what is left is text to match. */
+  function findFilters(rest, now) {
+    var t = ' ' + tidy(rest).toLowerCase() + ' ', f = {};
+    var take = function (re) { var m = t.match(re); if (m) t = t.replace(re, ' '); return m; };
+    if (take(/\s(?:completed|complete|done|finished)(?=\s)/)) f.status = 'done';
+    else if (take(/\s(?:missed|failed|skipped)(?=\s)/)) f.status = 'missed';
+    else if (take(/\s(?:late|overdue)(?=\s)/)) f.status = 'late';
+    else if (take(/\s(?:pending|open|remaining|unfinished|incomplete|to do|todo|not done)(?=\s)/)) f.status = 'pending';
+    if (take(/\s(?:routine|routines|repeating|recurring|daily|regular)(?=\s)/)) f.kind = 'repeat';
+    else if (take(/\s(?:goal|goals)(?=\s)/)) f.kind = 'goal';
+    else if (take(/\s(?:deadline|deadlines)(?=\s)/)) f.kind = 'deadline';
+    else if (take(/\s(?:with|having)\s+(?:a\s+)?(?:notes?|descriptions?)(?=\s)/)) f.kind = 'note';
+    var wk = take(/\s(this|next)\s+week(?=\s)/);
+    if (wk) f.week = wk[1];
+    else {
+      var dm = t.match(DAY_WORD_RE);
+      var pd = extractAnyDate(tidy(t).replace(/\b(today|tomorrow)'?s\b/g, '$1'), now);
+      if (pd.found && (pd.date || pd.time)) {
+        if (pd.date) f.date = pd.date;
+        if (pd.time) f.time = pd.time;
+        t = ' ' + pd.rest + ' ';
+      } else if (dm) { f.date = extractAnyDate(dm[1].replace(/'?s$/, ''), now).date; t = t.replace(dm[0], ' '); }
+    }
+    // the words that are left ("milk", "meeting with sales") are matched against task names and notes
+    var text = tidy(t.replace(/\s(?:the|my|all|a|an|any|tasks?|todos?|items?|things?|for|on|at|in|of|with|that|are|is|i|have|do|due|scheduled|what|which|me|please|list)(?=\s)/g, ' ')
+      .replace(/\s(?:the|my|all|a|an|any|tasks?|todos?|items?|things?|for|on|at|in|of|with|that|are|is|i|have|do|due|scheduled|what|which|me|please|list)(?=\s)/g, ' '));
+    if (text) f.text = text;
+    return f;
+  }
+
+  // "I bought milk", "I went to the gym", "I've called mom", "I paid the bill"
+  var PAST = { bought: 'buy', went: 'go', paid: 'pay', did: 'do', made: 'make', took: 'take', ate: 'eat', wrote: 'write', sent: 'send',
+    met: 'meet', got: 'get', gave: 'give', read: 'read', ran: 'run', drank: 'drink', brought: 'bring', sold: 'sell', told: 'tell',
+    found: 'find', left: 'leave', kept: 'keep', fed: 'feed', cleaned: 'clean', washed: 'wash', called: 'call', finished: 'finish',
+    completed: 'complete', submitted: 'submit', watered: 'water', booked: 'book', fixed: 'fix', picked: 'pick', dropped: 'drop' };
+  function doneClaim(t) {
+    var m = t.match(/^i\s+(?:have\s+|'ve\s+|already\s+|just\s+|finally\s+)*([a-z]+)\s+(.+?)(?:\s+(?:today|already|just now|now))?$/i);
+    if (!m) return null;
+    var v = m[1].toLowerCase();
+    if (/^(?:added|created|deleted|removed|missed|skipped|forgot|wanted|needed|planned|decided|started|tried|failed|changed|updated|moved|renamed|marked|scheduled|set|need|want|have|will|am|was|think|thought|guess|hope|wish|said|asked|heard|saw)$/.test(v)) return null;
+    var base = PAST[v] || (/ed$/.test(v) ? v.replace(/ied$/, 'y').replace(/([^aeiou])\1ed$/, '$1').replace(/e?d$/, '') : null);
+    if (!base) return null;
+    var obj = m[2].replace(/^(?:to|for)\s+/i, '');
+    return [base + ' ' + m[2], base + ' ' + obj, m[2], obj];
+  }
+  // "milk done", "the report is finished", "read a book is not done"
+  var DONE_TAIL = /^(.+?)\s+(?:is\s+|are\s+|has been\s+|have been\s+|was\s+)?(done|completed|complete|finished|over|not done|not completed|not finished|undone|incomplete|still pending)$/i;
+  var NOT_A_TASK = /^(?:all|everything|it'?s|that'?s|that is|i am|i'?m|we are|we'?re|am|bas|you are|you'?re|this is|the day|today|work is|my day)$/i;
+
+  /*
+   * Everyday words for the same command, turned into the words the parser knows:
+   * "jot down / remember to / schedule / plan" -> add, "get rid of / scrap / bin" -> delete,
+   * "reschedule / bring forward" -> move, "wrap up / knock out" -> complete, "bring back / reactivate" -> reopen,
+   * "locate" -> find, "PTO / time off / office closed" -> holiday, "leave it / scratch that" -> never mind.
+   */
+  var SYNONYMS = [
+    // "what's", "it's", "I've": the long forms are understood everywhere
+    [/\bwhat's\b/gi, 'what is'], [/\bwhere's\b/gi, 'where is'], [/\bit's\b/gi, 'it is'], [/\bthat's\b/gi, 'that is'],
+    [/\bthere's\b/gi, 'there is'], [/\bi've\b/gi, 'i have'], [/\bi'm\b/gi, 'i am'], [/\bwe've\b/gi, 'we have'], [/\bhow's\b/gi, 'how is'],
+    // never mind
+    [/^(?:leave it|leave that|drop it|forget that|scratch that|stop that|no need|not needed|ignore (?:it|that)|cancel (?:that|it|this))$/i, 'never mind'],
+    // back to the full list
+    [/^(?:show (?:all|everything)(?: tasks)? again|show all again|reset (?:the )?(?:search|filter|view)|clear (?:the )?(?:filter|results)|remove (?:the )?(?:filter|search)|go back to (?:all|the full list|everything))$/i, 'clear search'],
+    [/^note\s+(?!down\b)(.+)$/i, 'add $1'],
+    // add
+    [/^(?:please\s+)?(?:remember to|don'?t let me forget(?: to)?|don'?t forget(?: to)?|make sure (?:i|to)|make sure i|i should|i ought to|i gotta|gotta|i'?ve got to|i have got to|i got to)\s+(.+)$/i, 'add $1'],
+    // "completed tasks" / "done ones" on their own: show them (never "mark something done")
+    [/^(?:completed?|done|finished)\s+(?:my\s+|all\s+|the\s+)?(?:tasks?|items|todos?|ones|list)$/i, 'show completed tasks'],
+    [/^(?:please\s+)?(?:schedule|plan|book in|pencil in|save|include|log|record|queue|enter|register|line up|set up|organi[sz]e|arrange)\s+(?!(?:my|the|all)\s+(?:tasks?|list)\b)(.+)$/i, 'add $1'],
+    [/^(?:please\s+)?(?:add|put)\s+(?:on|to|in)\s+(?:my|the)\s+(?:list|to ?do(?: list)?)\s+(.+)$/i, 'add $1'],
+    // delete
+    [/^(?:please\s+)?(?:get rid of|bin|strike(?: out)?|kill|dump|eliminate|wipe(?: out)?|axe|ditch|nuke|toss|throw (?:away|out)|cross out|scrap|forget about|do away with|cancel)\s+(?:the\s+|my\s+)?(.+?)(?:\s+(?:from|off)\s+(?:my|the)\s+(?:list|to ?do(?: list)?))?$/i, 'delete $1'],
+    [/^(?:please\s+)?take\s+(.+?)\s+(?:off|out of|from)\s+(?:my|the)\s+(?:list|to ?do(?: list)?)$/i, 'delete $1'],
+    // move / change
+    [/^(?:please\s+)?(?:bring|pull)\s+(.+?)\s+forward\s+to\s+(.+)$/i, 'move $1 to $2'],
+    [/^(?:please\s+)?(?:reschedule|re-schedule|rearrange|re-time|retime)\s+(.+)$/i, 'move $1'],
+    // done
+    [/^(?:please\s+)?(?:wrap up|wrapped up|accomplish(?:ed)?|knock(?:ed)? out|knock(?:ed)? off|nailed|finished|done(?: with)?|completed)\s+(?:the\s+|my\s+)?(?!(?:all\s+)?(?:tasks?|list|ones|items|todos?)$)(.+)$/i, 'complete $1'],
+    [/^(.+?)\s+(?:is\s+|was\s+|got\s+)?(?:sorted|handled|taken care of|ticked off|checked off|out of the way|wrapped up|all done|over and done)$/i, '$1 is done'],
+    // not done
+    [/^(?:please\s+)?undo\s+(?:the\s+)?(.+?)\s+(?:done|completed?|complete|finished)$/i, 'mark $1 as not done'],
+    [/^(?:please\s+)?undo\s+(?:done|completed?|complete|finished)\s+(?:on|for)?\s*(.+)$/i, 'mark $1 as not done'],
+    [/^(?:please\s+)?(?:reactivate|bring back|restore|revive|resume|un-?complete|un-?done|un-?finish)\s+(.+)$/i, 'reopen $1'],
+    // find / list
+    [/^(?:please\s+)?(?:locate|track down|hunt for|dig up|pull up|fetch)\s+(.+)$/i, 'find $1'],
+    [/^(?:my|all my|all|show all)\s+(?:tasks|todos|to dos|list|to ?do list|things to do)$/i, 'show my tasks'],
+  ];
+  // days off: PTO, time off, rest day, sick day, office closed, bank / public holiday, a break from work
+  // (not inside a new task: "add buy diwali festival gifts", "add get the closed shoes repaired")
+  var OFF_SYNONYMS = [
+    [/(^|\s)(?:bank|public|national|festival|gazetted)\s+holiday\s+on\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?=\s|$)/gi, '$1holiday this $2'],
+    [/(^|\s)(?:pto|paid time off|time off|rest day|sick day|bank holiday|public holiday|festival|vacay)(?=\s|$)/gi, '$1holiday'],
+    // "office closed tomorrow", "school is shut on monday" (but not "shut up")
+    [/(^|\s)(office|school|college|shop|store|gym|bank|class|classes|factory|work)\s+(?:is\s+|will be\s+|stays\s+)?(?:closed|shut)(?=\s|$)/gi, '$1$2 holiday'],
+    [/(^|\s)(?:a\s+)?break from (work|office|job|school|college|gym)(?=\s|$)/gi, '$1holiday from $2']
+  ];
+  var MAKES_TASK = /^(?:add|create|make|new|put|remind|note|jot|write|set|schedule|plan|save|include|log|record|book|pencil|arrange|organi[sz]e|i need|i have to|i must|i should)\b/i;
+  function synonymize(t) {
+    var s = tidy(t), i;
+    for (i = 0; i < SYNONYMS.length; i++) s = s.replace(SYNONYMS[i][0], SYNONYMS[i][1]);
+    if (!MAKES_TASK.test(s)) for (i = 0; i < OFF_SYNONYMS.length; i++) s = s.replace(OFF_SYNONYMS[i][0], OFF_SYNONYMS[i][1]);
+    return tidy(s);
+  }
+
+  /* ---------- questions for the assistant: plan my day, best time, free time, fix my day, progress, tips ---------- */
+  var DAY_OF = /\b(today|tonight|tomorrow|day after tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
+  var ASK = [
+    ['planDay', /^(?:so\s+|ok\s+|okay\s+)?(?:what should i (?:do|focus on|work on|start with|do first)(?: (?:today|first|tomorrow))?|plan my day|plan (?:today|tomorrow)|help me plan(?: my day| (?:today|tomorrow))?|what(?: is| was)? my plan(?: for (?:today|tomorrow))?|how should i plan (?:my day|today|tomorrow)|what to do (?:today|now|tomorrow)|suggest (?:something|a plan|what to do|me something)(?: (?:today|for today))?|what do you suggest|any suggestions?|give me a plan|make a plan(?: for (?:today|tomorrow))?|what is (?:important|urgent|most important|my priority)(?: today)?|prioriti[sz]e(?: my tasks| my day)?|where should i start|what first|how does my day look|how is my day(?: looking)?|how does tomorrow look|brief me|daily briefing|morning briefing|good morning what do i have)$/i],
+    ['suggestTime', /^(?:(?:which|what) time (?:is |would be |will be )?(?:good|best|free|ok|okay|right|better) (?:for|to)\s+(.+)|when (?:should|can|could|do) i (?:do |schedule |go to |go for |fit in |have |plan |make )?(.+?)|(?:find|suggest|give me) (?:a |me a |some )?(?:good |free |best )?(?:time|slot|time slot)(?: for| to)?\s+(.+)|best time (?:for|to)\s+(.+)|when is (?:a )?good time (?:for|to)\s+(.+)|where can i fit(?: in)?\s+(.+))$/i],
+    ['freeTime', /^(?:when am i free|when will i be free|am i free(?: (?:today|tomorrow|tonight|on \w+))?|(?:any |my )?free time(?: (?:today|tomorrow|on \w+))?|when do i have (?:some |any )?(?:free|spare) time|do i have (?:any )?(?:free|spare) time|what time am i free|how much free time do i have|free slots?(?: (?:today|tomorrow))?|when can i take a break)(?: (?:today|tomorrow|tonight|on \w+))?$/i],
+    ['fixDay', /^(?:how (?:can|do|should) i fix (?:that|this|it|my (?:day|schedule|plan|list))|fix my (?:day|schedule|plan)|i(?: am)? (?:too |so |very )?busy|i have too (?:much|many (?:tasks|things))(?: to do)?|i(?: am)? overloaded|too many tasks|any clashes|do i have (?:any )?clash(?:es)?|check (?:for )?clash(?:es)?|is my day too (?:full|busy)|is there any (?:clash|overlap)|anything overlapping|what can i move|what should i move|i(?: am)? running late|i(?: am)? behind)(?: (?:today|tomorrow))?$/i],
+    ['progress', /^(?:how am i doing|how did i do(?: today)?|my progress|show my progress|progress report|how (?:much|many(?: tasks)?) (?:did i|have i) (?:do|done|finish(?:ed)?|complete(?:d)?)(?: today| this week)?|how productive (?:am i|was i|have i been)(?: today| this week)?|what did i (?:do|finish|complete|get done)(?: today| this week)?|what have i (?:done|finished|completed)(?: today| this week)?|my stats|stats|summary|give me a summary|how is my week(?: going)?|weekly summary|daily summary)$/i],
+    ['tip', /^(?:give me a tip|any tips?|a tip|tips|productivity tips?|motivate me|i need (?:some )?motivation|motivation|i(?: am)? (?:feeling )?(?:lazy|tired|stressed|bored|overwhelmed|not motivated|demotivated|stuck)|i(?: am)? procrastinating|i can(?:not|'?t) focus|help me focus|how (?:can|do|should) i (?:be more productive|stay focused|focus|stop procrastinating|get things done|manage my time|be productive)|tell me something motivating|cheer me up|i don'?t feel like (?:doing anything|working))$/i]
+  ];
+  /* ---------- talking with the assistant (not tasks): repeat, "that's wrong", who are you, jokes, time ---------- */
+  var CHAT = [
+    // "wait", "hold on": a pause, not "no"
+    ['wait', /^(?:wait|wait wait|hold on|hold it|hang on|one sec(?:ond)?|one minute|one moment|a moment|just a (?:sec(?:ond)?|minute|moment)|give me a (?:sec(?:ond)?|minute|moment)|wait a (?:sec(?:ond)?|minute|moment|bit)|let me think|let me check|let me see|thinking|um+ wait|ruko|ruk(?:o|iye) zara|ek minute|ek second|thoda ruko|ubho|ek minit)$/i],
+    // "oops", "I made a mistake": offer to undo
+    ['mistake', /^(?:oops|oh no|oh shit|my bad|my mistake|i (?:did|made) (?:a )?mistake|(?:that|it) was (?:a )?mistake|i said (?:it|that) wrong|i said the wrong thing|sorry,? (?:wrong|my mistake|my bad|that was wrong)|wrong command|i messed up|galti (?:ho gayi|se)|bhool se|bhul thai gai)$/i],
+    // "I was talking to someone else", "not you", "ignore that"
+    ['notYou', /^(?:sorry,?\s+)?(?:i (?:was|am|'m) (?:talking|speaking) to (?:someone|somebody|my \w+|him|her|them|a friend|my friend)(?: else)?|not (?:talking to )?you|(?:that|this) (?:wasn'?t|was not|isn'?t|is not) for you|i wasn'?t talking to you|i was not talking to you|ignore (?:that|it|this|what i (?:said|just said))|don'?t listen(?: to that)?|that was not for you|(?:i was )?talking to someone else|someone else was talking|that wasn'?t me)$/i],
+    ['repeat', /^(?:what|huh|eh|sorry|pardon(?: me)?|come again|say (?:that|it) again|(?:please )?repeat(?: that| it| please| again| yourself)?|again|once more|one more time|what did you (?:just )?say|what was that|i didn'?t (?:get|catch|hear|understand) (?:it|that|you|what you said)|i did not (?:get|catch|hear|understand) (?:it|that|you)|i don'?t understand|i do not understand|didn'?t get (?:it|that)|didn'?t catch (?:it|that)|can you (?:please )?repeat(?: that| it)?|could you repeat(?: that)?|say again|i missed (?:that|what you said))$/i],
+    ['wrong', /^(?:no,?\s+)?(?:(?:you(?:'re| are)|that(?:'s| is)|it(?:'s| is)) (?:wrong|not right|incorrect|mistaken|not correct)|not that(?: one)?|wrong(?: one| task)?|that was wrong|you (?:didn'?t|did not) (?:understand(?: me| that| it)?|get it|get me|hear me)|you misunderstood(?: me)?|(?:no,?\s+)?that'?s not what i (?:said|meant|asked)|not what i (?:said|meant|asked)|you got it wrong|you made a mistake|mistake)$/i],
+    ['who', /^(?:who are you|what are you|what(?:'s| is) your name|your name|who made you|who built you|are you (?:a )?(?:robot|human|ai|bot|real)|are you chat ?gpt|introduce yourself)$/i],
+    ['there', /^(?:are you there|are you listening|can you hear me|you there|hello are you there|test|testing|testing testing|mic test|mike test|check check|hello hello|is this working|are you working)$/i],
+    ['ack', /^(?:hmm+|um+|uh+|ok cool|cool|lol|haha+|hehe+|good job|well done|good one|wow|oh|ah|oh ok|oh okay|i see|got it|understood|makes sense|interesting|nice one|you(?:'re| are) (?:good|great|smart|awesome|the best)|good bot|love it|i love you|i like you)$/i],
+    ['slower', /^(?:speak|talk|say it) (?:slower|more slowly|slowly)|^slow down$|^(?:you(?:'re| are) )?(?:speaking |talking )?too fast$/i],
+    ['faster', /^(?:speak|talk) (?:faster|quicker|more quickly)|^speed up$|^(?:you(?:'re| are) )?(?:speaking |talking )?too slow$/i],
+    ['louder', /^(?:speak |talk )?(?:louder|a bit louder|more loudly)$|^i can'?t hear you$|^(?:you(?:'re| are) )?too quiet$|^volume up$/i],
+    ['quieter', /^(?:speak |talk )?(?:quieter|softer|more quietly|lower)$|^(?:you(?:'re| are) )?too loud$|^volume down$/i],
+    ['mute', /^(?:be quiet|shut up|stop talking|don'?t talk|mute|silence|quiet|no voice|text only|stop speaking)$/i],
+    ['unmute', /^(?:talk again|speak again|unmute|voice on|turn (?:on )?(?:your )?voice(?: on)?|you can talk)$/i],
+    ['joke', /^(?:tell me a joke|say something funny|make me laugh|joke|another joke|tell me something funny)$/i],
+    ['time', /^(?:what(?:'s| is) the time(?: now)?|what time is it(?: now)?|time please|current time|tell me the time)$/i],
+    ['date', /^(?:what(?:'s| is) (?:the |today'?s )?date(?: today)?|what day is (?:it|today)(?: today)?|which day is (?:it|today)|today'?s date|what is today)$/i],
+    ['history', /^(?:what did i (?:ask|say|tell you)(?: you)?(?: before| earlier| last| last time| yesterday| today| just now)?|what was my last (?:question|command|request)|what did we (?:talk|speak) about(?: today| yesterday)?|show (?:me )?(?:my )?(?:history|conversation|chat)|my (?:history|questions)|what have i asked(?: you)?|do you remember what i (?:said|asked)|remember what i said)$/i],
+    ['bye', /^(?:bye|goodbye|good bye|see you|see ya|that'?s all for today|i'?m done for today|good night bye)$/i]
+  ];
+  function chatCommand(t) {
+    var s = tidy(t).replace(/[?.!]+$/, '');
+    for (var i = 0; i < CHAT.length; i++) if (CHAT[i][1].test(s)) return { intent: 'chat', key: CHAT[i][0] };
+    return null;
+  }
+
+  /* "stop reminders", "turn on reminders", "don't remind me about gym", "remind me 30 minutes before" */
+  function remindersCommand(t) {
+    var s = tidy(t).replace(/[?.!]+$/, ''), m;
+    if ((m = s.match(/^remind me\s+(\d{1,3}|a|an|one|five|ten|fifteen|twenty|thirty|forty five|sixty)\s*(minutes?|mins?|hours?|hrs?)\s+(?:before|earlier|ahead|in advance)$/i))) {
+      var w = { a: 1, an: 1, one: 1, five: 5, ten: 10, fifteen: 15, twenty: 20, thirty: 30, 'forty five': 45, sixty: 60 };
+      var q = /^\d+$/.test(m[1]) ? +m[1] : w[m[1].toLowerCase()];
+      return { intent: 'reminders', on: true, minutes: /^h/i.test(m[2]) ? q * 60 : q };
+    }
+    if ((m = s.match(/^(?:don'?t|do not|stop|no more|no)\s+remind(?:ing|er|ers)?\s+(?:me\s+)?(?:about|for|of|on)\s+(.+)$/i)) ||
+        (m = s.match(/^(?:stop|turn off|disable|mute|pause|switch off|no)\s+(?:the\s+)?reminders?\s+(?:for|about|on|of)\s+(.+)$/i))) {
+      return { intent: 'reminders', on: false, target: m[1] };
+    }
+    if ((m = s.match(/^(?:turn on|enable|start|resume|switch on|unmute)\s+(?:the\s+)?reminders?\s+(?:for|about|on|of)\s+(.+)$/i))) {
+      return { intent: 'reminders', on: true, target: m[1] };
+    }
+    if (/^(?:(?:stop|turn off|disable|mute|pause|switch off|cancel|no more|silence|block)\s+(?:all\s+|the\s+|my\s+)?reminders?|no reminders?|don'?t remind me(?: anymore| any more| again)?|do not remind me|stop reminding me|reminders? off)$/i.test(s)) {
+      return { intent: 'reminders', on: false };
+    }
+    if (/^(?:(?:turn on|enable|start|resume|switch on|unmute)\s+(?:all\s+|the\s+|my\s+)?reminders?|reminders? on|remind me again)$/i.test(s)) {
+      return { intent: 'reminders', on: true };
+    }
+    return null;
+  }
+
+  function askCommand(t, now) {
+    var rem = remindersCommand(t);
+    if (rem) return rem;
+    var chat = chatCommand(t);
+    if (chat) return chat;
+    var s = tidy(t).replace(/\?$/, '');
+    for (var i = 0; i < ASK.length; i++) {
+      var m = s.match(ASK[i][1]);
+      if (!m) continue;
+      var dm = s.match(DAY_OF);
+      var day = dm ? extractAnyDate(dm[1], now || new Date()).date : null;
+      var target = m.slice(1).filter(Boolean)[0] || '';
+      if (ASK[i][0] === 'suggestTime') {
+        var lenM = target.match(/(?:for\s+)?(\d+(?:\.\d+)?|an?|one|two|half an?)\s*(hours?|hrs?|minutes?|mins?)/i);
+        var len = 0;
+        if (lenM) { var q = /^(?:an?|one)$/i.test(lenM[1]) ? 1 : /^two$/i.test(lenM[1]) ? 2 : /^half/i.test(lenM[1]) ? 0.5 : +lenM[1]; len = /^h/i.test(lenM[2]) ? q * 60 : q; target = target.replace(lenM[0], ' '); }
+        if (dm) target = target.replace(DAY_OF, ' ');
+        var pronoun = /^(?:it|this|that|this task|that task)$/i.test(tidy(target));
+        target = tidy(target.replace(/\b(?:it|this|that|today|tomorrow|tonight|the|my|a|an|for|to|in|on)\s*$/i, '').replace(/^(?:the|my|a|an)\s+/i, ''));
+        if (pronoun) target = 'it';
+        if (!target && !len) return null;
+        return { intent: 'suggestTime', target: target, minutes: len, day: day };
+      }
+      return { intent: ASK[i][0], day: day };
+    }
+    return null;
+  }
+
   function parseCommand(raw, now, lang, repeatTaken) {
-    var said0 = clean(raw), mm = said0.match(MISS_MARK) || said0.match(MISS_RE);
+    if (!indic.detect(raw)) {
+      if (NEXT_TASK_RE.test(clean(raw).replace(/\?$/, ''))) return { intent: 'nextTask' };
+      var asked = askCommand(stripPolite(clean(raw)), now);   // before synonyms: "plan my day" is a question, not "add my day"
+      if (asked) return asked;
+      raw = synonymize(clean(raw));
+    }
+    var said0 = clean(raw);
+    if (UNDO_RE.test(said0)) return { intent: 'undo' };
+    if (NEXT_TASK_RE.test(said0.replace(/\?$/, ''))) return { intent: 'nextTask' };
+    var fm = said0.match(FIND_RE);
+    if (fm && !/^(?:my\s+|all\s+(?:my\s+)?)?(?:tasks?|list|to ?do list|everything)$/i.test(tidy(fm[1]))) {
+      var ff = findFilters(fm[1], now || new Date());
+      // "show completed / pending / missed tasks" opens that tab, as before
+      if (ff.status && ff.status !== 'late' && !ff.kind && !ff.date && !ff.time && !ff.week && !ff.text) {
+        return { intent: 'list', filter: { done: 'completed', pending: 'pending', missed: 'missed' }[ff.status] };
+      }
+      if (ff.status || ff.kind || ff.date || ff.time || ff.week) return { intent: 'search', query: ff.text || '', filters: ff };
+    }
+    var mm0 = said0.match(MISS_MARK) || said0.match(MISS_RE);
+    if (mm0 && mm0[1]) return { intent: 'miss', target: mm0[1] };
+    var dt = said0.match(DONE_TAIL);
+    if (dt && !NOT_A_TASK.test(tidy(dt[1])) && !/^(?:add|create|new|make|mark|is|are|was|delete|remove|clear|erase|show|list|find|search|what|which|how|everything|all)\b/i.test(dt[1])) {
+      return { intent: /not|undone|incomplete|pending/i.test(dt[2]) ? 'uncomplete' : 'complete', target: dt[1], loose: true };
+    }
+    var dc = doneClaim(said0);
+    if (dc) {
+      var core0 = parseCommandCore(raw, now, lang, repeatTaken);
+      if (core0.intent === 'complete' || core0.intent === 'uncomplete') return core0;   // "I finished the report"
+      return { intent: 'doneClaim', targets: dc, fallback: core0 };
+    }
+    var ck = said0.match(/^(?:check|tick|cross)(?:\s+off)?\s+(.+)$/i);
+    if (ck && /^(?:my\s+|the\s+|all\s+)?(?:tasks?|list|schedule|to ?do(?: list)?)$/i.test(tidy(ck[1]))) return { intent: 'list', filter: 'all' };   // "check my tasks"
+    if (ck && !/^(?:my\s+|the\s+)?(?:tasks?|list|schedule|todo|what|if|whether|when)\b/i.test(ck[1])) {
+      var core1 = parseCommandCore(raw, now, lang, repeatTaken);
+      if (core1.intent === 'complete' || core1.intent === 'uncomplete') return core1;      // "check off buy milk"
+      return { intent: 'doneClaim', targets: [ck[1]], fallback: core1 };
+    }
+    var mm = said0.match(MISS_MARK) || said0.match(MISS_RE);
     if (NEXT_OFF.test(' ' + said0 + ' ') && !/^(?:add|set|make|mark)\b/i.test(said0)) return { intent: 'nextHoliday' };
     if (mm && mm[1]) return { intent: 'miss', target: mm[1] };
     var em = said0.match(EXTEND_GIVE);
@@ -1064,7 +1315,12 @@
     var sm = said0.match(STATUS_IS) || (!/^(?:did|have)\s+i\s+(?:have|got)\b/i.test(said0) && said0.match(STATUS_RE));
     if (sm && sm[1]) return { intent: 'status', target: sm[1].replace(/^(?:go(?:ne)?\s+(?:to|for)\s+(?:the\s+)?)/i, '') };
     var cmd = parseCommandCore(raw, now, lang, repeatTaken);
-    if (cmd && cmd.intent === 'create') { cmd.said = clean(raw); applyGoal(cmd.draft, cmd.said, now || new Date()); }
+    if (cmd && cmd.intent === 'create') {
+      cmd.said = clean(raw);
+      applyGoal(cmd.draft, cmd.said, now || new Date());
+      // say back the action: "create / make" -> "Creating task …", otherwise "Adding task …"
+      if (cmd.draft) cmd.draft.verb = /^(?:please\s+|can you\s+|could you\s+)?(?:create|make)\b/i.test(cmd.said) ? 'Creating' : 'Adding';
+    }
     if (cmd && cmd.intent === 'create' && cmd.draft && cmd.draft.parsed && cmd.draft.parsed.date) {
       var dl = deadlineOf(clean(raw));
       if (dl) cmd.draft.deadline = dl;
@@ -1244,7 +1500,7 @@
   return {
     clean: clean, tidy: tidy, fixMishears: fixMishears, isHinglish: indic.isHinglish,
     accentKey: accentKey, accentFix: accentFix, fixOrdinal: fixOrdinal, extractAnyDate: extractAnyDate, correctionTail: correctionTail,
-    draftFromPhrase: draftFromPhrase, deadlineOf: deadlineOf, extractGoal: extractGoal, dayCount: dayCount, understoodText: understoodText, parseOffRule: parseOffRule,
+    draftFromPhrase: draftFromPhrase, deadlineOf: deadlineOf, extractGoal: extractGoal, dayCount: dayCount, findFilters: findFilters, chatCommand: chatCommand, understoodText: understoodText, parseOffRule: parseOffRule,
     extractRepeat: extractRepeat, isOnce: isOnce, isNoEnd: isNoEnd, nextOccurrence: nextOccurrence, isNthWeekday: isNthWeekday,
     /** which language a sentence was spoken in: 'gu', 'hi' or 'en' */
     spokenLang: function (t) {

@@ -5,7 +5,7 @@
   "description": "A todo list managed entirely by voice (Web Speech API).",
   "scripts": {
     "start": "node scripts/serve.js",
-    "test": "node --test tests/nlu.test.js tests/assistant.test.js tests/indic.test.js tests/mix.test.js"
+    "test": "node --test tests/nlu.test.js tests/assistant.test.js tests/indic.test.js tests/mix.test.js tests/phrases.test.js"
   },
   "engines": {
     "node": ">=18"

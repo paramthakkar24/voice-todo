@@ -46,9 +46,8 @@ test('Hinglish in English letters: add, list, update, complete, delete', () => {
   assert.equal(new Date(store.all()[0].due).getHours(), 11);
   r = say('meeting wala task pura ho gaya');
   assert.equal(store.all()[0].completed, true);
-  r = say('doodh wala task delete karo');
-  assert.equal(r.kind, 'confirm');
-  r = say('haan');
+  r = say('doodh wala task delete karo');           // a clear name: deleted at once
+  assert.equal(r.kind, 'success');
   assert.deepEqual(titles(), ['Meeting']);
 });
 
@@ -71,9 +70,8 @@ test('Gujarati heard by the Hindi recogniser (Devanagari letters) is understood'
   assert.match(r.say, /"દૂધ લેવાનું" ઉમેરી દીધું, સમય આવતીકાલે સાંજે 5 વાગ્યે/);
   r = say('मारा बधा टास्क बतावो');
   assert.match(r.say, /તમારા 1 ટાસ્ક બાકી છે/);
-  r = say('दूध वाळुं टास्क काढी नाखो');
-  assert.equal(r.kind, 'confirm');
-  r = say('हा');
+  r = say('दूध वाळुं टास्क काढी नाखो');               // a clear name: deleted at once
+  assert.equal(r.kind, 'success');
   assert.deepEqual(titles(), []);
   assert.equal(store.all().length, 0);
 });
@@ -141,12 +139,9 @@ test('Mix mode = English (India) recognizer output: English, Hinglish and Gujara
   r = bot.handle('meeting valu task puru thai gayu');
   assert.match(r.say, /"Meeting" is done/);
   r = bot.handle('doodh valu task kadhi nakho');
-  assert.match(r.say, /Should I delete "Doodh levanu"/);
-  r = bot.handle('ha');
-  assert.equal(r.say, 'Done, "Doodh levanu" is deleted.');
+  assert.equal(r.say, 'Deleted "Doodh levanu". Say "undo" if you didn\'t mean that.');
   r = bot.handle('delete the bank task');
-  r = bot.handle('yes delete it');
-  assert.equal(r.say, 'Done, "Call the bank" is deleted.');
+  assert.equal(r.say, 'Deleted "Call the bank". Say "undo" if you didn\'t mean that.');
   assert.deepEqual(titles(), ['Meeting']);
   r = bot.handle('remove');            // command word alone must not become a task; offers the last one, confirmed
   assert.equal(r.say, 'Should I delete "Meeting"?');
@@ -160,7 +155,7 @@ test('Hindi recognizer writing "yes" as "एस"/"यस" still confirms', () =>
   const store = cs({ getItem: (k) => data[k] ?? null, setItem: (k, v) => { data[k] = v; } });
   const bot = createAssistant({ store, now: () => NOW, askSchedule: false, lang: 'hi' });
   store.add({ title: 'Ad' }, NOW);
-  bot.handle('रिमूव एड');
+  bot.handle('रिमूव लास्ट');                       // "the last one": it asks
   const r = bot.handle('एस डिलीट');
   assert.equal(r.say, 'Done, "Ad" is deleted.');
 });
@@ -194,7 +189,7 @@ test('several tasks at once: "first and second", misheard "first 10 second Bhoot
   ({ bot, titles } = mk());
   bot.handle('remove task 1 and 3');
   r = bot.handle('no');
-  assert.equal(r.say, 'Okay, I kept them.');
+  assert.equal(r.say, "Sure, I'll keep them.");
   assert.equal(titles().length, 3);
 
   ({ bot, titles } = mk());
@@ -221,7 +216,7 @@ test('choosing between recogniser guesses uses the conversation', () => {
   const store = cs({ getItem: (k) => data[k] ?? null, setItem: (k, v) => { data[k] = v; } });
   const bot = createAssistant({ store, now: () => NOW, askSchedule: false, lang: 'mix' });
   store.add({ title: 'Buy milk' }, NOW);
-  bot.handle('delete buy milk');            // now waiting for yes/no
+  bot.handle('delete last');                // now waiting for yes/no
   assert.ok(bot.scoreAlternative('yes') > bot.scoreAlternative('yeast'));
   bot.handle('no');
   assert.ok(bot.scoreAlternative('delete buy milk') > bot.scoreAlternative('delete by milk shake now'));
@@ -244,10 +239,8 @@ test('Indian-English pronunciation: accent spellings of commands, ordinals and t
   assert.match(r.say, /"Complete my assignment" is done/);
   r = bot.handle('sarch for miting');
   assert.match(r.say, /I found one/);
-  r = bot.handle('dilit the milk tusk');
-  assert.equal(r.kind, 'confirm', r.say);
-  r = bot.handle('yas');
-  assert.equal(r.say, 'Done, "Buy milk" is deleted.');
+  r = bot.handle('dilit the milk tusk');      // "dilit" = delete, "tusk" = task: a clear name, deleted at once
+  assert.equal(r.say, 'Deleted "Buy milk". Say "undo" if you didn\'t mean that.');
   bot.handle('add call mom');
   r = bot.handle('rimuv pending');          // 2 pending -> which?
   assert.equal(r.kind, 'clarify');

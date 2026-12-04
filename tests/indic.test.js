@@ -51,13 +51,12 @@ test('Hindi: create, list, search, update, complete, delete', () => {
   r = say('इसे पेंडिंग करो');
   assert.equal(store.all()[0].completed, false);
 
-  r = say('दूध वाला टास्क हटाओ');
-  assert.equal(r.kind, 'confirm');
-  assert.match(r.say, /हटाना चाहते हैं/);
-  r = say('नहीं');
+  r = say('दूध वाला टास्क हटाओ');                    // a clear name: deleted at once
+  assert.equal(r.kind, 'success');
+  assert.match(r.say, /हटा दिया/);
+  r = say('नहीं');                                     // right after: brought back
   assert.equal(titles().length, 2);
-  say('दूध वाला टास्क हटाओ');
-  r = say('हां');
+  r = say('दूध वाला टास्क हटाओ');
   assert.match(r.say, /हटा दिया/);
   assert.deepEqual(titles(), ['टीम मीटिंग की तैयारी']);
 });
@@ -79,9 +78,8 @@ test('Hindi: missing name, duplicate, ambiguity, ordinals, status words', () => 
   say('क्लाइंट मीटिंग का टास्क जोड़ो');
   r = say('मीटिंग वाला टास्क हटाओ');
   assert.equal(r.kind, 'clarify');
-  r = say('दूसरा वाला');
-  assert.equal(r.kind, 'confirm');
-  say('हां');
+  r = say('दूसरा वाला');                              // picked: deleted, no second question
+  assert.equal(r.kind, 'success');
   assert.equal(titles().length, 2);
 
   r = say('पेंडिंग वाला पूरा कर दो');
@@ -105,9 +103,8 @@ test('Gujarati: full flow', () => {
   assert.equal(new Date(store.all()[0].due).getHours(), 11);
   r = say('દૂધ વાળું ટાસ્ક પૂરું થઈ ગયું');
   assert.match(r.say, /પૂરું થયેલું માર્ક કર્યું/);
-  r = say('બેંક વાળું ટાસ્ક કાઢી નાખો');
-  assert.equal(r.kind, 'confirm');
-  r = say('હા');
+  r = say('બેંક વાળું ટાસ્ક કાઢી નાખો');               // a clear name: deleted at once
+  assert.equal(r.kind, 'success');
   assert.match(r.say, /કાઢી નાખ્યું/);
   assert.deepEqual(titles(), ['દૂધ લેવાનું']);
   r = say('શું બાકી છે');

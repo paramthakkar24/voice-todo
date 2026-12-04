@@ -29,7 +29,7 @@
   // (VT_SETTINGS is only used by automated browser tests to make replies predictable)
   var settings = window.VT_SETTINGS || {};
   var assistant = VT.assistant.createAssistant({
-    store: store, lang: LANGS[savedLang] ? savedLang : 'mix', memory: storage,
+    store: store, lang: LANGS[savedLang] ? savedLang : 'en', memory: storage,
     vary: settings.vary !== false, askSchedule: settings.askSchedule !== false
   });
   function lang() { return assistant.getLang(); }
@@ -99,7 +99,7 @@
 
   function addLog(you, bot) {
     var li = document.createElement('li');
-    var a = document.createElement('div'); a.className = 'you'; a.textContent = '“' + you + '”';
+    var a = document.createElement('div'); a.className = 'you'; a.textContent = you ? '“' + you + '”' : '🔔';
     var b = document.createElement('div'); b.className = 'bot'; b.textContent = bot;
     li.appendChild(a); li.appendChild(b);
     ui.log.insertBefore(li, ui.log.firstChild);
@@ -154,7 +154,19 @@
     synth.cancel();          // onend/onerror finishes the reply ("done")
   }
 
+  /* "speak slower", "louder", "be quiet": remembered in this browser */
+  var VOICE_KEY = 'voice-todo.voice';
+  var voicePrefs = { rate: 1.1, volume: 0.85, mute: false };
+  try { var vp = JSON.parse(localStorage.getItem(VOICE_KEY) || 'null'); if (vp) voicePrefs = Object.assign(voicePrefs, vp); } catch (e) { /* defaults */ }
+  function adjustVoice(v) {
+    if (typeof v.rate === 'number') voicePrefs.rate = Math.max(0.7, Math.min(1.5, voicePrefs.rate + v.rate));
+    if (typeof v.volume === 'number') voicePrefs.volume = Math.max(0.3, Math.min(1, voicePrefs.volume + v.volume));
+    if (typeof v.mute === 'boolean') voicePrefs.mute = v.mute;
+    try { localStorage.setItem(VOICE_KEY, JSON.stringify(voicePrefs)); } catch (e) { /* ignore */ }
+  }
+
   function speak(text, after, sayLang) {
+    if (voicePrefs.mute) { if (after) after(); return; }   // "be quiet": replies on screen only
     var sl = sayLang || 'en';
     var voice = voices[sl];
     // no voice for this language (e.g. Gujarati in Chrome): reply as text only
@@ -168,8 +180,8 @@
     u.onboundary = function (e) { if (typeof e.charIndex === 'number') sayingChar = Math.max(sayingChar, e.charIndex); };
     if (voice) u.voice = voice;
     u.lang = voice ? voice.lang : LANGS[sl].speech;
-    u.rate = 1.1;      // a little quicker: less time talking over the user
-    u.volume = 0.85;   // a little quieter: less echo into the microphone
+    u.rate = voicePrefs.rate;       // 1.1 by default: a little quicker, less time talking over the user
+    u.volume = voicePrefs.volume;   // 0.85 by default: a little quieter, less echo into the microphone
     var finished = false;
     var safety = setTimeout(done, Math.min(45000, 3000 + text.length * 95));
     function done() {
@@ -426,6 +438,7 @@
     }
     wantListening = true;
     errorStreak = 0;
+    askNotifyPermission();                 // once: so reminders can pop up when the app is in the background
     updateMicButton();
     setStatus('processing', L('requesting'));
     ensureMic().then(function (ok) {
@@ -554,12 +567,14 @@
   /* ---------- handling a finished sentence ---------- */
 
   function onFinalSpeech(text) {
+    closeAnsweredToasts();
     setStatus('processing', L('working'));
     var res = assistant.handle(text);
     var understood = res.understood || text;
     showHeard(understood, false);
     ui.heard.title = understood !== text ? 'Heard: ' + text : '';
     if (res.switchLang) setLanguage(res.switchLang);
+    if (res.voice) adjustVoice(res.voice);
     lastResult = { changedId: res.changedId || null, highlightIds: res.highlightIds || [] };
     render();
     showReply(res.say, res.kind);
@@ -897,9 +912,73 @@
     addLog('', res.say);
     lastResult = { highlightIds: res.highlightIds || [], changedId: res.changedId || null };
     render();
+    popup(res);
     speak(res.say, null, res.replyLang);
   }
   setInterval(checkIn, (window.VT_SETTINGS && window.VT_SETTINGS.checkMs) || 30000);
+
+  /* ---------- pop-ups: reminders and "did you finish it?" as cards, and as system notifications in the background ---------- */
+
+  function toastBoxEl() { return document.getElementById('toasts'); }
+  var ICON_BELL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>';
+  var ICON_ASK = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14"/><path d="M12 17h.01"/></svg>';
+  var ICON_SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+  /** Shows a reply as a pop-up card. "Did you finish …?" gets Done / Missed / Later; a yes/no question gets Yes / No. */
+  function popup(res) {
+    var toastBox = toastBoxEl();
+    if (!toastBox || !res || !res.say) return;
+    var asking = res.awaiting === 'checkIn', confirm = !asking && res.awaiting;
+    var el = document.createElement('div');
+    el.className = 'toast ' + (asking ? 'ask' : /^Good morning/.test(res.say) ? 'brief' : 'remind');
+    el.setAttribute('role', asking || confirm ? 'alertdialog' : 'status');
+    var title = asking ? 'Did you finish it?' : /^Good morning/.test(res.say) ? 'Today' : /holiday/i.test(res.say) ? 'Holiday' : 'Reminder';
+    el.innerHTML = '<span class="t-icon">' + (asking ? ICON_ASK : /^Good morning/.test(res.say) ? ICON_SUN : ICON_BELL) + '</span>' +
+      '<div class="t-body"><p class="t-title"></p><p class="t-text"></p><div class="t-actions"></div></div>' +
+      '<button type="button" class="t-close" aria-label="Close">×</button>';
+    el.querySelector('.t-title').textContent = title;
+    el.querySelector('.t-text').textContent = res.say;
+    var actions = el.querySelector('.t-actions');
+    var answer = function (label, said, cls) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 't-btn ' + (cls || ''); b.textContent = label;
+      b.addEventListener('click', function () { closeToast(el); onFinalSpeech(said); });
+      actions.appendChild(b);
+    };
+    if (asking) { answer('Done', 'yes', 'primary'); answer('Missed', 'missed'); answer('Later', 'later'); }
+    else if (confirm) { answer('Yes', 'yes', 'primary'); answer('No', 'no'); }
+    else if (res.remindTitle) answer("Don't remind me about this", "don't remind me about " + res.remindTitle);
+    else if (res.reminder) answer('Stop reminders', 'stop reminders');
+    else actions.remove();
+    el.querySelector('.t-close').addEventListener('click', function () { closeToast(el); });
+    toastBox.appendChild(el);
+    requestAnimationFrame(function () { el.classList.add('show'); });
+    // a plain reminder goes away by itself; a question stays until it is answered (by voice or a button)
+    if (!asking && !confirm) setTimeout(function () { closeToast(el); }, 12000);
+    while (toastBox.children.length > 3) toastBox.removeChild(toastBox.firstChild);
+    systemNotify(title, res.say);
+  }
+  function closeToast(el) {
+    if (!el || !el.parentNode) return;
+    el.classList.remove('show');
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 250);
+  }
+  /** Questions answered by voice: their cards close. */
+  function closeAnsweredToasts() {
+    var toastBox = toastBoxEl();
+    if (!toastBox) return;
+    Array.prototype.slice.call(toastBox.querySelectorAll('.toast.ask, .toast[role="alertdialog"]')).forEach(closeToast);
+  }
+  /** A Windows / phone notification when the app is in the background (if allowed). */
+  function systemNotify(title, text) {
+    try {
+      if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
+      var n = new Notification('Voice Todo · ' + title, { body: text, tag: 'voice-todo-' + title, renotify: true });
+      n.onclick = function () { window.focus(); n.close(); };
+    } catch (e) { /* not available */ }
+  }
+  function askNotifyPermission() {
+    try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (e) { /* ignore */ }
+  }
   setTimeout(checkIn, 1500);
 
   /*

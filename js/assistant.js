@@ -39,11 +39,88 @@
       if (saved && saved.lastTaskId && store.get(saved.lastTaskId)) state.lastTaskId = saved.lastTaskId;
       if (saved && saved.notices) state.notices = saved.notices;
     } catch (e) { /* no memory available */ }
+    /* ---------------- learning: "that means …", "when I say X, do Y", and what it didn't understand ---------------- */
+    var LEARN_KEY = 'voice-todo.learned';
+    // phrases: taught ("that means …"); unknown: not understood; known: confirmed as a task or not; history: the last 100 exchanges
+    var learned = { phrases: {}, unknown: [], known: {}, history: [] };
+    try {
+      var savedL = memory && JSON.parse(memory.getItem(LEARN_KEY) || 'null');
+      if (savedL && savedL.phrases) learned = { phrases: savedL.phrases, unknown: savedL.unknown || [], known: savedL.known || {}, history: savedL.history || [] };
+    } catch (e) { /* nothing learned yet */ }
+    function saveLearned() {
+      if (!memory) return;
+      try { memory.setItem(LEARN_KEY, JSON.stringify(learned)); } catch (e) { /* ignore */ }
+    }
+    function phraseKey(t) { return nlu.tidy(String(t || '').toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, ' ')); }
+    /** Remembers something it didn't understand (the last 30), so it can be taught later. */
+    function noteUnknown(t) {
+      var k = phraseKey(t);
+      if (!k || k.length < 2) return;
+      state.lastUnknown = t;
+      learned.unknown = learned.unknown.filter(function (u) { return u !== k; }).concat([k]).slice(-30);
+      saveLearned();
+    }
+    var TEACH_WHEN = /^when i say\s+["']?(.+?)["']?\s*(?:,\s*(?:it means|that means|i mean|then|do|means)?|\s+(?:it means|that means|i mean|it should|you should|please|then|means|do|=))\s*(.+)$/i;
+    var TEACH_THAT = /^(?:no,?\s+)?(?:that|it|this)\s+means\s+(.+)$|^(?:no,?\s+)?(?:i meant|what i meant (?:is|was)|i was saying)\s+(.+)$/i;
+    var LEARNED_LIST = /^(?:what (?:have|did) you learn(?:ed|t)?|what do you know|show (?:me )?what you learn(?:ed|t)|your learned (?:words|phrases)|learned phrases)$/i;
+    var UNKNOWN_LIST = /^(?:what (?:didn'?t|did not|don'?t|do not) you understand|what did you miss|what (?:did|do) you not understand|show (?:me )?what you (?:didn'?t|did not) understand)$/i;
+    var FORGET_RE = /^(?:forget|unlearn|stop using)\s+(?:what\s+)?["']?(.+?)["']?(?:\s+means)?$/i;
+
+    /** Teaching and the learned phrases. Returns a reply, or null if this isn't about learning. */
+    function learning(text) {
+      var t = nlu.tidy(text.replace(/[.?!]+$/, ''));
+      var m;
+      if (LEARNED_LIST.test(t)) {
+        var keys = Object.keys(learned.phrases);
+        if (!keys.length) return reply(M('learnedNone'));
+        return reply(M('learnedList', { list: joinAnd(keys.slice(-6).map(function (k) { return '"' + k + '" means "' + learned.phrases[k] + '"'; })) }));
+      }
+      if (UNKNOWN_LIST.test(t)) {
+        if (!learned.unknown.length) return reply(M('unknownNone'));
+        return reply(M('unknownList', { list: joinAnd(learned.unknown.slice(-5).reverse().map(function (k) { return '"' + k + '"'; })) }));
+      }
+      if ((m = t.match(FORGET_RE)) && learned.phrases[phraseKey(m[1])]) {
+        delete learned.phrases[phraseKey(m[1])];
+        saveLearned();
+        return reply(M('forgotPhrase', { phrase: phraseKey(m[1]) }), { kind: 'success' });
+      }
+      var phrase = null, meaning = null;
+      if ((m = t.match(TEACH_WHEN))) { phrase = m[1]; meaning = m[2]; }
+      else if ((m = t.match(TEACH_THAT)) && state.lastUnknown) {
+        meaning = m[1] || m[2];
+        // "I meant 9 am" right after a task is a correction of that task, not something to learn
+        if (/^(?:i meant|what i meant)/i.test(t) && !/^(?:that|it|this)\s+means/i.test(t) && nlu.extractAnyDate(meaning, now()).found && parse(meaning).intent === 'unknown') return null;
+        phrase = state.lastUnknown;
+      }
+      if (!phrase || !meaning || phraseKey(phrase).length < 2) return null;
+      var key = phraseKey(phrase), cmd = parse(meaning);
+      if (phraseKey(meaning) === key) return null;
+      // it had guessed a new task from that phrase: take the guess back
+      if (state.guessedTaskId && phrase === state.lastUnknown) {
+        var guessed = store.get(state.guessedTaskId);
+        if (guessed) { store.discard ? store.discard(guessed.id) : null; if (store.get(guessed.id)) store.remove(guessed.id); }
+        if (state.pending && (state.pending.taskId === state.guessedTaskId)) state.pending = null;
+        state.guessedTaskId = null;
+      }
+      learned.phrases[key] = nlu.tidy(meaning);
+      learned.unknown = learned.unknown.filter(function (u) { return u !== key; });
+      saveLearned();
+      // the question about the misunderstood phrase ("Should I add …?") is answered by this
+      if (phrase === state.lastUnknown && state.pending && /^(?:confirmCreateGuess|more|setup)$/.test(state.pending.type)) state.pending = null;
+      if (phrase === state.lastUnknown) state.suspended = [];
+      state.lastUnknown = null;
+      var said = M('learnedIt', { phrase: key, meaning: nlu.tidy(meaning) });
+      if (cmd.intent === 'unknown' && !state.pending) return reply(said, { kind: 'success' });
+      var res = handleInner(meaning);
+      res.say = said + ' ' + res.say;
+      return res;
+    }
+
     function remember() {
       if (!memory) return;
       // keep only this week's holiday notices
       var keep = {};
-      Object.keys(state.notices || {}).slice(-20).forEach(function (k) { keep[k] = true; });
+      Object.keys(state.notices || {}).slice(-120).forEach(function (k) { keep[k] = true; });
       try { memory.setItem(MEMORY_KEY, JSON.stringify({ lastTaskId: state.lastTaskId, notices: keep })); } catch (e) { /* ignore */ }
     }
 
@@ -109,6 +186,55 @@
 
     /* ---------------- operations ---------------- */
 
+    /* ---------------- "gym at 7": morning or evening? ---------------- */
+
+    var AM_HINT = /\b(?:breakfast|morning|wake|wake up|alarm|sunrise|school|college|commute|pray|prayer|puja|pooja|namaz|newspaper|milk delivery)\b/i;
+    var PM_HINT = /\b(?:dinner|supper|party|movie|night|evening|drinks|bar|club|date night|tv|bedtime|sleep|bed|late|tonight|after work|after office)\b/i;
+    /**
+     * A time said without AM / PM ("at 7"): 'am', 'pm', 'ask' (both still ahead and nothing says which) or null (not ambiguous).
+     * 1-5 o'clock is the afternoon; "breakfast at 8" is morning, "dinner at 8" evening; past this morning's time means evening.
+     */
+    function ampmOf(p, title) {
+      if (!p || !p.time || !p.time.amb || p.end) return null;   // a range ("9 to 6") already knows
+      var h = p.time.h > 12 ? p.time.h - 12 : p.time.h;
+      if (h === 0 || h === 12) return null;
+      if (AM_HINT.test(title)) return 'am';
+      if (PM_HINT.test(title)) return 'pm';
+      if (h <= 5) return 'pm';
+      var day = p.date ? new Date(p.date.y, p.date.m, p.date.d) : nlu.startOfDay(now());
+      var morning = new Date(day); morning.setHours(h, p.time.min || 0, 0, 0);
+      if (morning <= now()) return 'pm';                // this morning's 7 is gone: 7 PM
+      return askForSchedule ? 'ask' : null;             // both ahead: ask (with no questions: the next one comes)
+    }
+    /** The clock picked AM/PM by itself ("7" said at noon -> 7 PM): remembered on the task, so "tomorrow" can ask again. */
+    function isAmPmGuess(p, title) {
+      if (!p || !p.time || !p.time.amb || p.end) return false;
+      var h = p.time.h > 12 ? p.time.h - 12 : p.time.h;
+      return h >= 6 && h <= 11 && !AM_HINT.test(title || '') && !PM_HINT.test(title || '');
+    }
+    /** After the day changed: if the guessed time could now be morning or evening, ask. Returns a reply or null. */
+    function askAmPmAfterDayChange(task, asked) {
+      if (!task || !task.ampmGuess || !task.dueHasTime || !askForSchedule) return null;
+      var d = new Date(task.due), base = d.getHours() % 12;
+      var morning = new Date(d); morning.setHours(base, d.getMinutes(), 0, 0);
+      if (morning <= now()) return null;                // only the evening is left: keep it
+      state.pending = { type: 'askAmPm', taskId: task.id, mode: 'retime', asked: asked || {} };
+      return reply(M('askAmPmDay', { title: task.title, day: i18n.formatDue(nlu.startOfDay(d).toISOString(), false, now(), 'en'),
+        h: nlu.formatTime(new Date(2026, 0, 1, base || 12, d.getMinutes())).replace(/ [AP]M$/, '') }), { kind: 'clarify', highlightIds: [task.id] });
+    }
+
+    function setAmPm(p, which) {
+      var base = p.time.h > 12 ? p.time.h - 12 : p.time.h;
+      p.time = { h: which === 'pm' ? base + 12 : base, min: p.time.min || 0 };
+      return p;
+    }
+    // "morning" / "am" / "subah" -> am, "evening" / "pm" / "night" / "shaam" -> pm
+    function ampmAnswer(t) {
+      if (/\b(?:morning|am|a\.?m\.?|subah|savare|savar|early|before noon|forenoon|din me|din mein)\b/i.test(t)) return 'am';
+      if (/\b(?:evening|pm|p\.?m\.?|night|afternoon|tonight|shaam|sham|raat|sanje|saanje|ratre|later|after work)\b/i.test(t)) return 'pm';
+      return null;
+    }
+
     function doCreate(draft, skipDuplicate) {
       if (draft.title && (JUNK_TITLE.test(nlu.tidy(draft.title)) || onlyCommandWords(draft.title))) draft.title = '';
       if (!draft.title) {
@@ -125,6 +251,15 @@
       }
       var madeTime = breakInsideTask(draft);
       if (madeTime) return madeTime;
+      // "gym at 7" early in the morning, or "gym tomorrow at 7": ask morning or evening
+      var ap = ampmOf(draft.parsed, draft.title);
+      if (ap === 'ask') {
+        state.pending = { type: 'askAmPm', draft: draft, skipDuplicate: true };
+        return reply(M('askAmPm', { title: nlu.capitalize(nlu.extractRepeat(draft.title, true).rest || draft.title), h: nlu.formatTime(new Date(2026, 0, 1, draft.parsed.time.h % 12 || 12, draft.parsed.time.min || 0)).replace(/ [AP]M$/, '') }), { kind: 'clarify' });
+      }
+      // picked by the clock, not by words like "dinner" (kept, so a later "tomorrow" can ask)
+      var guessAmPm = isAmPmGuess(draft.parsed, draft.title);
+      if (ap) setAmPm(draft.parsed, ap);
       // "every day", "weekdays", "every Monday", "for 30 days", "roz", "દરરોજ" inside the sentence
       var rep = draft.repeat || nlu.extractRepeat(draft.title, true);
       var title = draft.title;
@@ -132,11 +267,13 @@
       var d = nlu.resolveDue(draft.parsed, now(), null);
       // a date or time that has already gone ("yesterday", "today at 9 am" at 10:30)
       var past = d && isPast(d) && !(rep.repeat || rep.days);
-      if (past && !askForSchedule) d = futureVersion(d);
+      if (past && !askForSchedule) { d = futureVersion(d); past = false; }   // no questions: the next time it comes round
       var task = store.add({
         title: title, description: draft.description || (draft.goal && d ? goalNote(draft.goal, d.due) : ''),
         due: d && !past ? d.due : null, dueHasTime: d && !past ? d.dueHasTime : false, dueEnd: d && !past ? d.dueEnd : null,
         deadline: d && !past && draft.deadline ? draft.deadline : null,   // pay bill before Monday
+        ampmGuess: !!(guessAmPm && d && d.dueHasTime),
+        dayGuess: !!(d && d.dueHasTime && draft.parsed && !draft.parsed.date && !(rep.repeat || rep.days) && !draft.repeat),
         goal: draft.goal || null,                                         // "learn guitar in 2 months"
         draft: askForSchedule   // not on the list until the user is done adding details
       }, now());
@@ -145,7 +282,7 @@
       state.lastTaskId = task.id;
       resetView();
       if (!task.draft) return reply(addedText(task), { kind: 'success', changedId: task.id });
-      return startSetup(task, M('drafted', { title: task.title, when: when(task) }));
+      return startSetup(task, M('drafted', { title: task.title, when: when(task), verb: draft.verb }));
     }
 
     // "2-month goal, finish by February 3, 2027"
@@ -268,6 +405,8 @@
       if (!task.due && !asked.when) return 'when';
       // "every day" / "every Sunday" with no time: ask once what time ("10 AM to 7 PM", or "any time")
       if (task.repeat && !task.dueHasTime && !asked.time) return 'time';
+      // "7" / "gym at 7" with no day: the day was guessed, so ask ("today, tomorrow, or every day?")
+      if (task.dayGuess && !task.repeat && task.dueHasTime && !asked.day) return 'day';
       return null;
     }
 
@@ -281,6 +420,10 @@
     function question(step, task) {
       if (step === 'when') return M('askSchedule');
       if (step === 'time') return M('askTime', { title: task.title });
+      if (step === 'day') {
+        var guess = i18n.formatDue(nlu.startOfDay(new Date(task.due)).toISOString(), false, now(), 'en');
+        return M('askDay', { title: task.title, clock: clockText(task), guess: guess, other: guess === 'today' ? 'tomorrow' : 'another day' });
+      }
       if (step === 'repeat') return M('askRepeat', { title: task.title });
       if (step === 'end') return M('askRepeatEnd');
       if (step === 'leave') return M('askLeave');
@@ -302,7 +445,8 @@
       }
       asked[step] = true;
       state.pending = { type: 'setup', step: step, taskId: task.id, asked: asked, tries: 0 };
-      return reply(said + ' ' + question(step, task), { kind: 'clarify', changedId: task.id });
+      // the day question already says the time: no "Got it, today at 7 PM." before it
+      return reply((step === 'day' ? '' : said + ' ') + question(step, task), { kind: 'clarify', changedId: task.id });
     }
 
     function retrySetup(p, task, text) {
@@ -391,11 +535,46 @@
         pd = nlu.extractAnyDate(rep.rest || t, now());
         if (!pd.found && !rep.repeat && !rep.days) return retrySetup(p, task, t);
         if (pd.found) {
+          var apW = ampmOf(pd, task.title), guessW = isAmPmGuess(pd, task.title);
+          if (apW === 'ask') {
+            state.pending = { type: 'askAmPm', taskId: task.id, mode: 'when', pd: pd, rep: rep, asked: asked };
+            return reply(M('askAmPm', { title: task.title, h: nlu.formatTime(new Date(2026, 0, 1, pd.time.h % 12 || 12, pd.time.min || 0)).replace(/ [AP]M$/, '') }), { kind: 'clarify' });
+          }
+          if (apW) setAmPm(pd, apW);
           var d = nlu.resolveDue(pd, now(), null);
           if (isPast(d) && !rep.repeat) return askPastFix(task, d, asked);
-          task = store.update(task.id, { due: d.due, dueHasTime: d.dueHasTime, dueEnd: d.dueEnd }, now());
+          task = store.update(task.id, { due: d.due, dueHasTime: d.dueHasTime, dueEnd: d.dueEnd, ampmGuess: !!(guessW && d.dueHasTime),
+            dayGuess: !!(d.dueHasTime && !pd.date && !rep.repeat && !rep.days) }, now());
         }
         if (rep.repeat || rep.days) { task = applyRepeat(task, rep); asked.repeat = true; }
+        said = M('scheduled', { title: task.title, when: when(task) });
+      } else if (p.step === 'day') {
+        // "today", "tomorrow", "every day", "monday", "25 december", or "ok" / "that's fine" (keep the guess)
+        var corrD = nlu.correctionTail(t);
+        if (corrD.corrected) t = corrD.text;
+        var repD = nlu.extractRepeat(t, false), pdD = nlu.extractAnyDate(repD.rest || t, now());
+        if (pdD.found && pdD.time && !pdD.date && !repD.repeat && !repD.days && justTime(pdD)) {
+          // "sorry, 8 am": a new time, then the day question again
+          var ap0 = ampmOf(pdD, task.title);
+          if (ap0 && ap0 !== 'ask') setAmPm(pdD, ap0);
+          var dT = nlu.resolveDue(pdD, now(), null);         // "10 am to 7 pm" keeps its range
+          task = store.update(task.id, { due: dT.due, dueEnd: dT.dueEnd || null, dueHasTime: true }, now());
+          state.pending = { type: 'setup', step: 'day', taskId: task.id, asked: asked, tries: 0 };
+          return reply(M('corrected', { parts: 'changed it to ' + clockText(task).replace(/^(?:at|from) /, '') }) + ' ' + question('day', task), { kind: 'clarify', changedId: task.id });
+        }
+        if (repD.repeat || repD.days) {
+          task = applyRepeat(store.update(task.id, { dayGuess: false }, now()), repD);
+        } else if (pdD.found && pdD.date) {
+          var dd = new Date(task.due), at = new Date(pdD.date.y, pdD.date.m, pdD.date.d, dd.getHours(), dd.getMinutes());
+          if (pdD.time) at.setHours(pdD.time.h, pdD.time.min || 0, 0, 0);
+          var lenD = task.dueEnd ? new Date(task.dueEnd) - dd : 0;
+          if (at <= now()) return askPastFix(task, { due: at.toISOString(), dueHasTime: true, dueEnd: lenD ? new Date(at.getTime() + lenD).toISOString() : null }, asked);
+          task = store.update(task.id, { due: at.toISOString(), dueEnd: lenD ? new Date(at.getTime() + lenD).toISOString() : null, dayGuess: false }, now());
+          var amD = askAmPmAfterDayChange(task, asked);
+          if (amD) return amD;
+        } else if (nlu.isYes(t) || /^(?:ok|okay|fine|that'?s fine|sure|same|keep it|that|that one|as you said|whatever)$/i.test(t) || nlu.isNo(t) || NO_TIME.test(t) || NOT_NOW.test(t)) {
+          task = store.update(task.id, { dayGuess: false }, now());
+        } else return retrySetup(p, task, t);
         said = M('scheduled', { title: task.title, when: when(task) });
       } else if (p.step === 'time') {
         // "10 am to 7 pm", "6 baje", "time 10 to 7", "any time"
@@ -642,6 +821,67 @@
       return reply(items.slice(0, 3).join(' '), { highlightIds: routines.map(function (t) { return t.id; }) });
     }
 
+    // reminder settings: on / off, how many minutes before; remembered in this browser
+    var PREFS_KEY = 'voice-todo.prefs';
+    var prefs = { reminders: true, remindBefore: 10 };
+    try { var sp = memory && JSON.parse(memory.getItem(PREFS_KEY) || 'null'); if (sp) prefs = Object.assign(prefs, sp); } catch (e) { /* defaults */ }
+    function savePrefs() { if (memory) try { memory.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) { /* ignore */ } }
+
+    /** "stop reminders", "turn on reminders", "don't remind me about gym", "remind me 30 minutes before" */
+    function doReminders(cmd) {
+      if (cmd.minutes) {
+        prefs.remindBefore = Math.max(1, Math.min(180, cmd.minutes)); prefs.reminders = true; savePrefs();
+        return reply(M('remindLeadSet', { n: prefs.remindBefore }), { kind: 'success' });
+      }
+      if (cmd.target) {
+        var r = resolve('update', cmd.target, null);
+        if (r.response) return r.response;
+        var list = r.tasks || [r.task];
+        list.forEach(function (t) { store.update(t.id, { noRemind: !cmd.on }, now()); });
+        state.lastTaskId = list[0].id;
+        return reply(M(cmd.on ? 'remindTaskOn' : 'remindTaskOff', { title: list[0].title }), { kind: 'success', changedId: list[0].id });
+      }
+      prefs.reminders = !!cmd.on; savePrefs();
+      return reply(M(cmd.on ? 'remindersOn' : 'remindersOff', { n: prefs.remindBefore }), { kind: 'success' });
+    }
+
+    var REMIND_BEFORE = 10;   // minutes (prefs.remindBefore can change it)
+    /**
+     * Reminders, each said once: a good-morning list of today's tasks, "Gym at 7 AM, in 10 minutes", "It's time for Gym".
+     * (After the time, checkDue asks "Did you finish it?".)
+     */
+    function reminderNotice() {
+      if (!prefs.reminders) return null;                // "stop reminders"
+      var n = now(), key = dayKey(n), notes = state.notices || (state.notices = {});
+      var items = dayItems(n).filter(function (x) { return x.timed && !x.task.noRemind && !(x.task.parentId && store.get(x.task.parentId) && store.get(x.task.parentId).noRemind); });
+      // good morning: today's list, once, between 6 AM and noon
+      if (n.getHours() >= 6 && n.getHours() < 12 && !notes[key + '|brief']) {
+        var all = dayItems(n).filter(function (x) { return !x.task.parentId && (!x.timed || x.end > n.getTime()); });
+        notes[key + '|brief'] = true;
+        if (all.length) {
+          return reply(M('morningBrief', { list: joinAnd(all.slice(0, 5).map(function (x) {
+            return '"' + x.task.title + '"' + (x.timed ? ' at ' + hm(x.start) + (x.task.dueEnd ? ' to ' + hm(x.end) : '') : '');
+          })), more: all.length > 5 ? all.length - 5 : 0 }), { highlightIds: all.map(function (x) { return x.task.id; }) });
+        }
+      }
+      for (var i = 0; i < items.length; i++) {
+        var x = items[i], k = x.task.id + '|' + x.start, mins = (x.start - n.getTime()) / 60000;
+        // it's time ("It's 7 AM, time for Gym"), until 5 minutes after the start
+        if (mins <= 0 && mins > -5 && !notes['now|' + k]) {
+          notes['now|' + k] = notes['soon|' + k] = true;
+          state.lastTaskId = x.task.id;
+          return reply(M('remindNow', { title: x.task.title, at: hm(x.start), end: x.task.dueEnd ? hm(x.end) : '' }), { highlightIds: [x.task.id], remindTitle: x.task.title });
+        }
+        // a few minutes before ("Reminder: Gym at 7 AM, in 10 minutes")
+        if (mins > 0 && mins <= (prefs.remindBefore || REMIND_BEFORE) && !notes['soon|' + k]) {
+          notes['soon|' + k] = true;
+          state.lastTaskId = x.task.id;
+          return reply(M('remindSoon', { title: x.task.title, at: hm(x.start), mins: Math.max(1, Math.round(mins)) }), { highlightIds: [x.task.id], remindTitle: x.task.title });
+        }
+      }
+      return null;
+    }
+
     /** Once a day: "No Work today, it's your Sunday off." and, in the evening, "Tomorrow is a holiday from Work." */
     function holidayNotice() {
       var routines = store.ordered(now()).filter(function (t) { return t.repeat && !t.completed && !t.parentId; });
@@ -821,7 +1061,7 @@
 
     /* ---------------- "Anything else for it?" ---------------- */
 
-    var DONE_MORE = /^(?:no|nope|nah|nothing|nothing else|that'?s it|that is it|that'?s all|that is all|it'?s done|done|all done|all set|enough|finish|finished|bas|bus|bas itna|itna hi|bas itna hi|ho gaya|bas ho gaya|nahi|nahin|kuch nahi|ok|okay|thanks|thank you|no thanks|na|बस|नहीं|कुछ नहीं|हो गया|ना|ના|નહીં|બસ|કંઈ નહીં|થઈ ગયું)(?:\s+(?:thanks|thank you|bas|ji))?$/i;
+    var DONE_MORE = /^(?:no|nope|nah|nothing|nothing else|nothing more|no more|that'?ll do|that will do|that'?s enough|that is enough|i'?m good|i am good|all good|we'?re done|we are done|good enough|looks good|that'?s fine|that is fine|that'?s all for now|save it|finish it|done for now|i'?m done|i am done|that'?s it|that is it|that'?s all|that is all|it'?s done|done|all done|all set|enough|finish|finished|bas|bus|bas itna|itna hi|bas itna hi|ho gaya|bas ho gaya|nahi|nahin|kuch nahi|ok|okay|thanks|thank you|no thanks|na|बस|नहीं|कुछ नहीं|हो गया|ना|ના|નહીં|બસ|કંઈ નહીં|થઈ ગયું)(?:\s+(?:thanks|thank you|bas|ji))?$/i;
     var NOTE_RE = /^(?:(?:add|with)\s+(?:a\s+)?)?(?:note|description|details|vivaran|नोट|विवरण|નોંધ|વિગત)\s*(?::|is|saying|that says|ke|hai)?\s+(.+)$/i;
 
     function addBreaks(task, breaks) {
@@ -851,6 +1091,8 @@
         if (!offChanged.length) { state.pending = p; return reply(M('holidayOneOff', { title: task.title }) + ' ' + M('anythingElse'), { kind: 'clarify' }); }
         return startSetup(store.get(task.id), M('offRuleNoted', { when: offText(off) }), p.asked || {});
       }
+      // "cancel" / "never mind" / "don't add it": the new task is dropped (not "no, nothing else")
+      if (task.draft && /^(?:cancel|cancel it|cancel this|cancel that|never ?mind|forget it|forget about it|don'?t add it|do not add it|scrap it|scratch that|drop it|delete it|remove it)$/i.test(t)) return dropDraft(task);
       // "no, 10 am to 7 pm" is a correction, not "no, nothing else"
       var fix = tryCorrection(task, t, p.asked);
       if (fix && fix.response) return fix.response;
@@ -876,6 +1118,7 @@
         // "show my tasks") moves on, and then this task is added first.
         if (cmd.intent === 'unknown' || cmd.intent === 'empty' || cmd.intent === 'greet' || cmd.intent === 'thanks') {
           state.pending = p;
+          noteUnknown(t);
           return reply(M('moreUnclear', { title: task.title }), { kind: 'clarify', highlightIds: [task.id] });
         }
         addDraftNow(task);
@@ -895,7 +1138,10 @@
       var rep = nlu.extractRepeat(t, false);
       var rest = nlu.tidy(rep.rest.replace(/^(?:make it|set it|also|and|then|it|its|it's|plus|aur|bhi|pan)\s+/i, '').replace(/^(?:make it|set it)\s+/i, ''));
       var note = t.match(NOTE_RE);
-      var breaks = !note && BREAK_KINDS.some(function (k) { return k.re.test(t); }) && (cmd.intent === 'unknown' || cmd.intent === 'create') ? parseBreaks(t, task) : [];
+      // a break goes inside a work-like or long task, or when the word "break" is said ("dinner at 8" after "Gym" is a new task)
+      var longTask = task.due && task.dueEnd && (new Date(task.dueEnd) - new Date(task.due)) >= 3 * 3600000;
+      var breakOk = /\b(?:break|breaks)\b/i.test(t) || ((WORK_LIKE.test(' ' + task.title + ' ') || longTask) && /\b(?:lunch|launch|tea|chai|coffee|breakfast|dinner|nashta)\b/i.test(t));
+      var breaks = !note && breakOk && BREAK_KINDS.some(function (k) { return k.re.test(t); }) && (cmd.intent === 'unknown' || cmd.intent === 'create') ? parseBreaks(t, task) : [];
       var pd = !note && !breaks.length && rest ? nlu.extractAnyDate(rest, now()) : { found: false, rest: '' };
       var timeOnly = pd.found && !nlu.tidy(String(pd.rest || '').replace(/(?:^|\s)(?:from|at|on|for|to|it|set|make|the)(?=\s|$)/gi, ' '));
       // a full command ("roz subah 7 baje walk add karo", "delete milk") is new, not a detail for this task
@@ -914,7 +1160,12 @@
         var d = nlu.resolveDue(pd, now(), task);
         if (isPast(d) && !rep.repeat) return { response: askPastFix(task, d, asked) };
         var patch = { due: d.due, dueHasTime: d.dueHasTime, dueEnd: d.dueEnd || null };
+        if (pd.time) patch.ampmGuess = isAmPmGuess(pd, task.title);   // a new time said: guessed again or not
         task = store.update(task.id, patch, now());
+        if (pd.date) {
+          var amAsk = askAmPmAfterDayChange(task, asked);
+          if (amAsk) return { response: amAsk };
+        }
         parts.push((correcting ? 'changed it to ' : 'set for ') + (task.repeat ? clockText(task) || when(task) : whenShort(task)));
       }
       if (rep.repeat || rep.days) {
@@ -966,10 +1217,47 @@
       return i18n.repeatText(task, 'en', false) + (task.repeatUntil ? ' until ' + untilText(task) : '');
     }
 
-    function askDelete(task) {
+    function askDelete(task, how) {
       state.lastTaskId = task.id;
       state.pending = { type: 'confirmDelete', taskId: task.id };
-      return reply(M('confirmDelete', { title: task.title }), { kind: 'confirm', highlightIds: [task.id] });
+      return reply(M(how === 'last' ? 'confirmDeleteLast' : 'confirmDelete', { title: task.title }), { kind: 'confirm', highlightIds: [task.id] });
+    }
+
+    /**
+     * "delete gym" with one clear match: deleted at once, no yes/no. "don't delete" / "keep it" / "undo" right after
+     * brings it back; saying nothing leaves it deleted.
+     */
+    function clearDeleteTarget(target) {
+      var raw = nlu.tidy(target || ''), ct = nlu.cleanTarget(raw);
+      if (!ct || nlu.isPronoun(raw) || nlu.isPronoun(ct) || nlu.parseIndex(ct) || manyRefs(raw)) return null;
+      if (/^(?:the\s+|a\s+|my\s+)?(?:task|tasks|todo|item|one|last|first|latest|newest|oldest|it|this|that)$/i.test(ct)) return null;
+      if (STATUS_REF.test(ct) || /^(?:all\s+)?(?:my\s+)?(?:today|tomorrow|yesterday)(?:'s|s)?(?:\s+tasks?)?$/i.test(ct)) return null;
+      var ranked = matcher.rank(ct, store.all().filter(function (t) { return !t.parentId || !store.get(t.parentId); }));
+      var strong = ranked.filter(function (r) { return r.score >= 1; });
+      if (strong.length !== 1) return null;                                   // none, or several: ask
+      if (ranked[1] && ranked[1].score > 0.8) return null;                    // a close second: ask which
+      return strong[0].task;
+    }
+    function deleteNow(task) {
+      var before = store.snapshot();
+      store.remove(task.id);
+      state.justDeleted = { before: before, title: task.title, turn: state.turn };
+      if (state.lastTaskId === task.id) state.lastTaskId = null;
+      resetView();
+      return reply(M('deletedNow', { title: task.title }), { kind: 'success', deletedId: task.id });
+    }
+    var KEEP_IT = /^(?:no|nope|no wait|wait no|don'?t|do not|don'?t delete(?: it| that)?|do not delete(?: it)?|keep it|keep that|i want to keep it|bring it back|restore(?: it)?|put it back|undo(?: that| it)?|i didn'?t mean (?:it|that)|not that(?: one)?|cancel(?: that| it)?|oh no|wrong one|no no|nahi|nahin|mat hatao|mat karo|rehne do|wapas lao|vapas lao|na|nathi|rehva do|paachu lavo|नहीं|ना|मत हटाओ|मत करो|रहने दो|वापस लाओ|ના|નહીં|રહેવા દો|પાછું લાવો|ન કાઢો)$/i;
+    /** Right after a direct delete: "don't delete" brings it back. Returns a reply or null. */
+    function undoDeleteIfAsked(text) {
+      var jd = state.justDeleted;
+      if (!jd || jd.turn !== state.turn - 1) return null;
+      if (!KEEP_IT.test(nlu.tidy(nlu.stripPolite(text).replace(/[,.!]/g, '')))) return null;
+      store.restore(jd.before);
+      state.justDeleted = null;
+      state.justUndid = true;
+      if (state.history && state.history.length) state.history.pop();
+      resetView();
+      return reply(M('restoredIt', { title: jd.title }), { kind: 'success' });
     }
 
     /**
@@ -1103,6 +1391,13 @@
     }
 
     function completeOne(task) {
+      // a routine done today, when its next one is already tomorrow (today's time has passed): today's counts
+      if (task.repeat && task.due && nlu.startOfDay(new Date(task.due)) > nlu.startOfDay(now()) && onPattern(task, now()) && !isSkipped(task, now()) &&
+          !(task.lastDoneAt && nlu.startOfDay(new Date(task.lastDoneAt)).getTime() === nlu.startOfDay(now()).getTime())) {
+        var missedNow = (task.missedDates || []).filter(function (k) { return k !== dayKey(now()); });
+        store.update(task.id, { lastDoneAt: now().toISOString(), missedDates: missedNow }, now());
+        return new Date(task.due);
+      }
       if (task.repeat && task.due) {
         var next = nextDate(task, task.due, now());
         if (next && (!task.repeatUntil || nlu.startOfDay(next) <= nlu.startOfDay(new Date(task.repeatUntil)))) {
@@ -1122,7 +1417,7 @@
     /** When to ask "Did you do it?": at the end of a time range, at the time, or once a date-only day is over. */
     function askAt(task) {
       if (task.dueEnd && task.dueHasTime) return new Date(task.dueEnd);
-      if (task.dueHasTime) return new Date(task.due);
+      if (task.dueHasTime) return new Date(new Date(task.due).getTime() + DEFAULT_LEN);   // 30 minutes after it starts
       var d = nlu.startOfDay(new Date(task.due)); d.setDate(d.getDate() + 1); return d;
     }
     function untilOk(task, next) { return next && (!task.repeatUntil || nlu.startOfDay(next) <= nlu.startOfDay(new Date(task.repeatUntil))); }
@@ -1172,8 +1467,8 @@
      */
     function checkDue() {
       if (state.pending) return null;
-      var hol = holidayNotice();
-      if (hol) { hol.view = getView(); hol.lang = state.lang; hol.replyLang = rl(); hol.awaiting = null; return hol; }
+      var note = reminderNotice() || holidayNotice();
+      if (note) { note.view = getView(); note.lang = state.lang; note.replyLang = rl(); note.awaiting = null; note.reminder = true; remember(); return note; }
       var list = store.ordered(now()).filter(function (t) { return !t.completed && !t.missed && t.due; });
       for (var i = 0; i < list.length; i++) {
         var task = list[i];
@@ -1363,6 +1658,433 @@
       return reply(M('searchFound', { n: found.length, query: query, list: list }), { kind: 'success', highlightIds: found.map(function (t) { return t.id; }) });
     }
 
+    /**
+     * "find tasks for tomorrow", "find completed tasks", "find late tasks", "find routine tasks",
+     * "find tasks at 6 pm", "show tasks for this week", "find completed milk".
+     */
+    function doFind(f) {
+      var day0 = nlu.startOfDay(now());
+      var pool = store.ordered(now());
+      var days = null;
+      if (f.date) days = [new Date(f.date.y, f.date.m, f.date.d)];
+      if (f.week) {
+        var start = new Date(day0), end;
+        if (f.week === 'next') { start.setDate(start.getDate() + (8 - (start.getDay() || 7))); }
+        end = new Date(start); end.setDate(end.getDate() + (f.week === 'this' ? 7 - (start.getDay() || 7) : 6));
+        days = [];
+        for (var d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) days.push(new Date(d));
+      }
+      var found = pool.filter(function (t) {
+        if (f.status === 'done' && !t.completed) return false;
+        if (f.status === 'pending' && (t.completed || t.missed)) return false;
+        if (f.status === 'missed' && !(t.missed || (t.missedDates && t.missedDates.length))) return false;
+        if (f.status === 'late' && (t.completed || t.missed || !t.due || t.repeat || askAt(t) > now())) return false;
+        if (f.kind === 'repeat' && !t.repeat) return false;
+        if (f.kind === 'goal' && !t.goal) return false;
+        if (f.kind === 'deadline' && !t.deadline) return false;
+        if (f.kind === 'note' && !t.description) return false;
+        if (days) {
+          // a routine counts on each day it happens; done tasks count on the day they were due
+          var on = days.some(function (dd) {
+            if (t.completed) return t.due && nlu.startOfDay(new Date(t.due)).getTime() === nlu.startOfDay(dd).getTime();
+            return !!occurrenceOn(t, dd);
+          });
+          if (!on) return false;
+        }
+        if (f.time) {
+          var at = days ? days.map(function (dd) { return occurrenceOn(t, dd); }).filter(Boolean)[0] : (t.repeat ? nextOccurrenceDate(t) : t.due && new Date(t.due));
+          if (!at || !t.dueHasTime) return false;
+          var s = new Date(at), e = t.dueEnd ? new Date(s.getTime() + (new Date(t.dueEnd) - new Date(t.due))) : new Date(s.getTime() + 59 * 60000);
+          var mins = f.time.h * 60 + (f.time.min || 0), sm = s.getHours() * 60 + s.getMinutes(), em = e.getHours() * 60 + e.getMinutes();
+          if (mins < sm || mins > (em <= sm ? sm + 59 : em)) return false;
+        }
+        return true;
+      });
+      if (f.text) {
+        var byText = matcher.rank(nlu.cleanTarget(f.text), found, { includeDescription: true, threshold: 0.5 }).map(function (r) { return r.task; });
+        found = byText;
+      }
+      var label = findLabel(f);
+      if (!found.length) {
+        state.view = { filter: 'all', query: label, resultIds: [] };
+        return reply(M('findNone', { label: label }), { kind: 'error' });
+      }
+      state.view = { filter: 'all', query: label, resultIds: found.map(function (t) { return t.id; }) };
+      state.lastShownIds = state.view.resultIds.slice();
+      if (found.length === 1) state.lastTaskId = found[0].id;
+      var list = found.slice(0, SPOKEN_LIMIT).map(function (t, i) { return (found.length > 1 ? (i + 1) + ', ' : '') + describe(t); }).join('; ') + more(found.length - SPOKEN_LIMIT);
+      return reply(M('findFound', { n: found.length, label: label, list: list }), { kind: 'success', highlightIds: state.view.resultIds });
+    }
+    // "late tasks", "routine tasks for tomorrow", "goals", "tasks with notes", "completed tasks about "milk""
+    function findLabel(f) {
+      var words = [];
+      if (f.status) words.push({ done: 'completed', pending: 'pending', missed: 'missed', late: 'late' }[f.status]);
+      if (f.kind === 'repeat') words.push('routine');
+      words.push(f.kind === 'goal' ? 'goals' : f.kind === 'deadline' ? 'deadlines' : 'tasks');
+      if (f.kind === 'note') words.push('with notes');
+      if (f.week) words.push(f.week + ' week');
+      if (f.date) words.push('for ' + i18n.formatDue(new Date(f.date.y, f.date.m, f.date.d).toISOString(), false, now(), 'en'));
+      if (f.time) words.push('at ' + nlu.formatTime(new Date(2026, 0, 1, f.time.h, f.time.min || 0)));
+      if (f.text) words.push('about "' + f.text + '"');
+      return words.join(' ');
+    }
+    function nextOccurrenceDate(t) { return t.due ? new Date(t.due) : null; }
+
+    /** "What's my next task?": the next thing coming up (routines included, holidays skipped). */
+    function doNextTask() {
+      var cands = store.ordered(now()).filter(function (t) { return !t.completed && !t.missed && t.due; }).map(function (t) {
+        var at = new Date(t.due), guard = 0;
+        // a routine's or task's time still ahead (or today's date-only task)
+        while (t.repeat && (t.dueHasTime ? at < now() : nlu.startOfDay(at) < nlu.startOfDay(now())) && ++guard < 400) {
+          var n = nextDate(t, at.toISOString(), at); if (!n) break; at = n;
+        }
+        return { t: t, at: at };
+      }).filter(function (c) { return c.t.dueHasTime ? c.at >= now() : nlu.startOfDay(c.at) >= nlu.startOfDay(now()); })
+        .sort(function (a, b) { return a.at - b.at; });
+      var late = store.ordered(now()).filter(function (t) { return !t.completed && !t.missed && !t.repeat && t.due && askAt(t) <= now(); });
+      if (!cands.length && !late.length) {
+        var undated = store.ordered(now()).filter(function (t) { return !t.completed && !t.due; });
+        return reply(undated.length ? M('nextUndated', { title: undated[0].title }) : M('nothingNext'));
+      }
+      var say = '';
+      if (cands.length) {
+        var c = cands[0];
+        state.lastTaskId = c.t.id;
+        say = M('nextIs', { title: c.t.title, when: i18n.formatDue(c.at.toISOString(), c.t.dueHasTime, now(), 'en') + (c.t.dueEnd && c.t.dueHasTime ? ' to ' + nlu.formatTime(new Date(c.at.getTime() + (new Date(c.t.dueEnd) - new Date(c.t.due)))) : '') });
+        if (cands[1]) say += ' ' + M('afterThat', { title: cands[1].t.title, when: i18n.formatDue(cands[1].at.toISOString(), cands[1].t.dueHasTime, now(), 'en') });
+      }
+      if (late.length) say = M('lateFirst', { n: late.length, title: late[0].title }) + (say ? ' ' + say : '');
+      return reply(say, { highlightIds: cands.slice(0, 1).map(function (c) { return c.t.id; }).concat(late.map(function (t) { return t.id; })) });
+    }
+
+    /* ---------------- the assistant's own answers: plan, best time, free time, fix my day, progress, tips ---------------- */
+
+    var DAY_START = 7, DAY_END = 22;   // the part of the day suggestions use (7 AM - 10 PM)
+    function hm(ms) { return nlu.formatTime(new Date(ms)); }
+    function dayWord(d) { return i18n.formatDue(nlu.startOfDay(d).toISOString(), false, now(), 'en'); }
+    function sameDay(a, b) { return nlu.startOfDay(a).getTime() === nlu.startOfDay(b).getTime(); }
+
+    /** What happens on a day: [{ task, start, end, timed }] (routines and breaks included, holidays skipped). */
+    function dayItems(day) {
+      var out = [];
+      store.all().forEach(function (t) {
+        if (t.completed || t.missed) return;
+        var at = occurrenceOn(t, day);
+        if (!at) return;
+        var len = t.dueEnd && t.dueHasTime ? new Date(t.dueEnd) - new Date(t.due) : 0;
+        out.push({ task: t, start: at.getTime(), end: at.getTime() + (len || (t.dueHasTime ? DEFAULT_LEN : 0)), timed: !!t.dueHasTime });
+      });
+      // by time; things with only a date come after the timed ones
+      return out.sort(function (a, b) { return (a.timed ? a.start : a.start + 86399000) - (b.timed ? b.start : b.start + 86399000); });
+    }
+    /** Free gaps of at least `minMinutes` on a day, between 7 AM and 10 PM (from now on, for today). */
+    function freeGaps(day, minMinutes) {
+      var d0 = nlu.startOfDay(day), from = new Date(d0).setHours(DAY_START, 0, 0, 0), to = new Date(d0).setHours(DAY_END, 0, 0, 0);
+      if (sameDay(day, now())) { var n = now().getTime(); n = Math.ceil(n / 900000) * 900000; from = Math.max(from, n); }
+      var busy = dayItems(day).filter(function (x) { return x.timed && !x.task.parentId; }).map(function (x) { return [x.start, x.end]; });
+      // a break inside a job is free time inside it
+      store.all().forEach(function (k) {
+        if (!k.parentId || k.completed) return;
+        var at = occurrenceOn(k, day); if (!at) return;
+        var ks = at.getTime(), ke = ks + (k.dueEnd ? new Date(k.dueEnd) - new Date(k.due) : 15 * 60000);
+        busy = busy.reduce(function (acc, b) { if (ks >= b[0] && ke <= b[1]) { acc.push([b[0], ks]); acc.push([ke, b[1]]); } else acc.push(b); return acc; }, []);
+      });
+      busy.sort(function (a, b) { return a[0] - b[0]; });
+      var gaps = [], cur = from;
+      busy.forEach(function (b) { if (b[0] > cur) gaps.push([cur, Math.min(b[0], to)]); cur = Math.max(cur, b[1]); });
+      if (cur < to) gaps.push([cur, to]);
+      return gaps.filter(function (g) { return g[1] - g[0] >= (minMinutes || 30) * 60000; });
+    }
+    function gapsText(gaps) {
+      return joinAnd(gaps.slice(0, 3).map(function (g) { return hm(g[0]) + ' to ' + hm(g[1]); }));
+    }
+
+    // how long things usually take, and the part of the day they suit
+    var KINDS = [
+      { re: /gym|workout|exercise|run|jog|walk|yoga|swim|cycle|cycling|sport|football|cricket|badminton|tennis|training/i, len: 60, pref: [[6, 9], [17, 20]], why: 'a good time to work out' },
+      { re: /study|read|learn|revise|homework|practice|course|lecture|exam|book/i, len: 60, pref: [[18, 21], [9, 12]], why: 'a quiet time to focus' },
+      { re: /call|phone|ring|meet|meeting|catch up|talk/i, len: 30, pref: [[11, 13], [16, 19]], why: 'when people are usually free' },
+      { re: /shop|grocer|buy|market|mall|pick up|store|bank|post office/i, len: 60, pref: [[17, 20], [10, 12]], why: 'shops are open then' },
+      { re: /clean|laundry|wash|cook|tidy|dishes|iron/i, len: 45, pref: [[8, 11], [17, 20]], why: '' },
+      { re: /pay|bill|email|mail|reply|form|book|ticket|renew|apply/i, len: 15, pref: [[10, 13], [14, 17]], why: 'a quick one for a short gap' },
+      { re: /sleep|nap|rest|relax|break|meditat/i, len: 30, pref: [[13, 16], [20, 22]], why: '' }
+    ];
+    function kindOf(title) { return KINDS.filter(function (k) { return k.re.test(title); })[0] || null; }
+
+    /** The best slot of `minutes` on a day for something like `title`. */
+    function bestSlot(day, minutes, title) {
+      var gaps = freeGaps(day, minutes), kind = kindOf(title || ''), len = minutes * 60000;
+      if (!gaps.length) return null;
+      var d0 = nlu.startOfDay(day);
+      var prefs = kind ? kind.pref : [[9, 12], [14, 18]];
+      for (var i = 0; i < prefs.length; i++) {
+        var ps = new Date(d0).setHours(prefs[i][0], 0, 0, 0), pe = new Date(d0).setHours(prefs[i][1], 0, 0, 0);
+        for (var j = 0; j < gaps.length; j++) {
+          var s = Math.max(gaps[j][0], ps), e = Math.min(gaps[j][1], pe);
+          if (e - s >= len) return { start: s, end: s + len, why: kind && kind.why };
+        }
+      }
+      return { start: gaps[0][0], end: gaps[0][0] + len, why: '' };
+    }
+
+    /** "Which time is good for gym?", "when should I call mom?", "find a slot for 1 hour tomorrow" */
+    function doSuggestTime(cmd) {
+      var task = null, title = cmd.target || '';
+      if (title === 'it') task = state.lastTaskId && store.get(state.lastTaskId);
+      else if (title) {
+        var m = matcher.rank(nlu.cleanTarget(title), store.ordered(now()).filter(function (t) { return !t.completed; })).filter(function (r) { return r.score >= 1; });
+        if (m.length) task = m[0].task;
+      }
+      if (task) title = task.title;
+      var kind = kindOf(title);
+      var minutes = cmd.minutes || (task && task.dueEnd && task.dueHasTime ? (new Date(task.dueEnd) - new Date(task.due)) / 60000 : 0) || (kind ? kind.len : 60);
+      var days = cmd.day ? [new Date(cmd.day.y, cmd.day.m, cmd.day.d)] : [now(), new Date(nlu.startOfDay(now()).getTime() + 86400000)];
+      var slot = null, day = null;
+      for (var i = 0; i < days.length && !slot; i++) { slot = bestSlot(days[i], minutes, title); day = days[i]; }
+      if (!slot) return reply(M('noFreeSlot', { day: dayWord(days[0]) }));
+      state.pending = { type: 'setSuggest', taskId: task ? task.id : null, title: nlu.capitalize(title || 'Free time'), slot: slot };
+      var what = title ? '"' + nlu.capitalize(title) + '"' : minutes >= 60 && minutes % 30 === 0 ? (minutes / 60) + (minutes === 60 ? ' hour' : ' hours') : minutes + ' minutes';
+      return reply(M('bestTime', { what: what, when: dayWord(day) + ' from ' + hm(slot.start) + ' to ' + hm(slot.end), why: slot.why, existing: !!task }),
+        { kind: 'confirm', highlightIds: task ? [task.id] : [] });
+    }
+    function applySuggestion(p, slot) {
+      var due = new Date(slot.start).toISOString(), end = new Date(slot.end).toISOString();
+      var task = p.taskId && store.get(p.taskId);
+      if (task) {
+        if (task.repeat) task = setClock(task, { found: true, time: { h: new Date(slot.start).getHours(), min: new Date(slot.start).getMinutes() }, end: { h: new Date(slot.end).getHours(), min: new Date(slot.end).getMinutes() } });
+        else task = store.update(task.id, { due: due, dueEnd: end, dueHasTime: true, missed: false }, now());
+      } else task = store.add({ title: p.title, due: due, dueEnd: end, dueHasTime: true }, now());
+      state.lastTaskId = task.id;
+      resetView();
+      return reply(M('setForYou', { title: task.title, when: task.repeat ? when(task) : whenShort(task) }), { kind: 'success', changedId: task.id });
+    }
+
+    /** "When am I free tomorrow?" */
+    function doFreeTime(d) {
+      var day = d ? new Date(d.y, d.m, d.d) : now();
+      var gaps = freeGaps(day, 30);
+      if (!gaps.length) return reply(M('noFreeTime', { day: dayWord(day) }));
+      var total = gaps.reduce(function (a, g) { return a + (g[1] - g[0]); }, 0) / 3600000;
+      return reply(M('freeGaps', { day: dayWord(day), list: gapsText(gaps), hours: Math.round(total * 2) / 2, more: gaps.length > 3 }));
+    }
+
+    /** "What should I do today?" / "plan my day": late first, then the day in order, free time with a suggestion, deadlines. */
+    function doPlanDay(d) {
+      var day = d ? new Date(d.y, d.m, d.d) : now(), today = sameDay(day, now());
+      var pending = store.ordered(now()).filter(function (t) { return !t.completed && !t.missed; });
+      var late = today ? pending.filter(function (t) { return !t.repeat && t.due && askAt(t) <= now(); }) : [];
+      var items = dayItems(day).filter(function (x) { return !x.task.parentId && (!today || x.end > now().getTime() || !x.timed); });
+      var lateIds = late.map(function (t) { return t.id; });
+      items = items.filter(function (x) { return lateIds.indexOf(x.task.id) < 0; });
+      var soon = pending.filter(function (t) { return t.deadline && t.due && !sameDay(new Date(t.due), day) && new Date(t.due) - nlu.startOfDay(day) < 4 * 86400000 && new Date(t.due) > nlu.startOfDay(day); });
+      var undated = pending.filter(function (t) { return !t.due; });
+      var parts = [];
+      if (late.length) parts.push(M('planLate', { list: joinAnd(late.slice(0, 2).map(function (t) { return '"' + t.title + '"'; })), n: late.length }));
+      if (items.length) {
+        parts.push(M('planDay', { day: dayWord(day), list: joinAnd(items.slice(0, 4).map(function (x) {
+          return '"' + x.task.title + '"' + (x.timed ? ' at ' + hm(x.start) + (x.task.dueEnd ? ' to ' + hm(x.end) : '') : '');
+        })), more: items.length > 4 ? items.length - 4 : 0 }));
+      } else parts.push(M('planEmpty', { day: dayWord(day) }));
+      var gaps = freeGaps(day, 45);
+      if (gaps.length) {
+        var pick = undated[0] || null;
+        parts.push(M('planFree', { list: gapsText(gaps.slice(0, 2)), pick: pick ? pick.title : '' }));
+      }
+      if (soon.length) parts.push(M('planSoon', { title: soon[0].title, when: whenShort(soon[0]) }));
+      if (!late.length && !items.length && !undated.length) parts.push(M('planNothing'));
+      state.view = { filter: 'all', query: 'plan for ' + dayWord(day), resultIds: late.concat(items.map(function (x) { return x.task; })).map(function (t) { return t.id; }).filter(function (id, i, a) { return a.indexOf(id) === i; }) };
+      if (!state.view.resultIds.length) resetView();
+      if (pick) { state.pending = null; }
+      return reply(parts.join(' '), { highlightIds: state.view.resultIds || [] });
+    }
+
+    /** "How can I fix my day?", "any clashes?", "I'm too busy" */
+    function doFixDay(d) {
+      var days = d ? [new Date(d.y, d.m, d.d)] : [now(), new Date(nlu.startOfDay(now()).getTime() + 86400000)];
+      for (var i = 0; i < days.length; i++) {
+        var items = dayItems(days[i]).filter(function (x) { return x.timed && (!sameDay(days[i], now()) || x.end > now().getTime()); });
+        for (var a = 0; a < items.length; a++) for (var b = a + 1; b < items.length; b++) {
+          var A = items[a], B = items[b];
+          if (related(A.task, B.task) || B.start >= A.end) continue;
+          var sa = [A.start, A.end], sb = [B.start, B.end];
+          if (inside(sa, sb) || inside(sb, sa)) continue;
+          // move the shorter / one-time one to the next free slot
+          var mv = (B.task.repeat && !A.task.repeat) || (B.end - B.start > A.end - A.start) ? A : B, keep = mv === A ? B : A;
+          var slot = bestSlot(days[i], (mv.end - mv.start) / 60000, mv.task.title);
+          if (slot && !(slot.start < keep.end && slot.end > keep.start)) {
+            state.pending = { type: 'setSuggest', taskId: mv.task.id, title: mv.task.title, slot: slot };
+            return reply(M('clashFound', { a: keep.task.title, b: mv.task.title, at: hm(Math.max(A.start, B.start)), day: dayWord(days[i]), to: hm(slot.start) }),
+              { kind: 'confirm', highlightIds: [A.task.id, B.task.id] });
+          }
+          return reply(M('clashNoFix', { a: keep.task.title, b: mv.task.title, day: dayWord(days[i]) }), { highlightIds: [A.task.id, B.task.id] });
+        }
+      }
+      // too full? offer to move a task without a set time to tomorrow
+      var today = dayItems(now()).filter(function (x) { return !x.task.parentId && !x.task.repeat; });
+      var late = store.ordered(now()).filter(function (t) { return !t.completed && !t.missed && !t.repeat && t.due && askAt(t) <= now(); });
+      if (late.length) {
+        var lt = late[0], slot2 = bestSlot(now(), 30, lt.title) || bestSlot(new Date(nlu.startOfDay(now()).getTime() + 86400000), 30, lt.title);
+        if (slot2) {
+          state.pending = { type: 'setSuggest', taskId: lt.id, title: lt.title, slot: slot2 };
+          return reply(M('lateFix', { title: lt.title, when: dayWord(new Date(slot2.start)) + ' at ' + hm(slot2.start) }), { kind: 'confirm', highlightIds: [lt.id] });
+        }
+      }
+      if (today.length > 6) return reply(M('tooFull', { n: today.length }));
+      var gaps = freeGaps(now(), 30);
+      return reply(M('dayFine', { free: gaps.length ? gapsText(gaps.slice(0, 2)) : '' }));
+    }
+
+    /** "How am I doing?", "what did I finish today?" */
+    function doProgress() {
+      var all = store.all().filter(function (t) { return !t.parentId; });
+      var day0 = nlu.startOfDay(now()).getTime(), week0 = day0 - ((now().getDay() + 6) % 7) * 86400000;
+      var doneOn = function (from) {
+        return all.filter(function (t) {
+          var at = t.completed && t.completedAt ? new Date(t.completedAt).getTime() : t.lastDoneAt ? new Date(t.lastDoneAt).getTime() : 0;
+          return at >= from;
+        });
+      };
+      var today = doneOn(day0), week = doneOn(week0);
+      var missed = all.filter(function (t) { return !t.completed && (t.missed || (t.missedDates && t.missedDates.length)); });
+      var late = all.filter(function (t) { return !t.completed && !t.missed && !t.repeat && t.due && askAt(t) <= now(); });
+      var left = all.filter(function (t) { return !t.completed && !t.missed; });
+      return reply(M('progressSay', { today: today.length, todayList: joinAnd(today.slice(0, 3).map(function (t) { return '"' + t.title + '"'; })),
+        week: week.length, left: left.length, late: late.length, missed: missed.length }));
+    }
+
+    /**
+     * Things said to the assistant itself, which work even in the middle of a question:
+     * "wait" (pause), "say that again", "oops, I made a mistake" (offer undo), "I was talking to someone else" (ignore).
+     */
+    function forgetLastMemoryUse() {
+      if (state.fromMemory && learned.known[state.fromMemory]) { delete learned.known[state.fromMemory]; saveLearned(); }
+      state.fromMemory = null;
+    }
+
+    function asides(text) {
+      var c = nlu.chatCommand(nlu.stripPolite(text));
+      if (c && (c.key === 'notYou' || c.key === 'wrong' || c.key === 'mistake')) forgetLastMemoryUse();
+      if (/^(?:undo|undo that|undo it|go back|revert)$/i.test(nlu.tidy(text))) forgetLastMemoryUse();
+      if (c && c.key === 'history') return doHistory(c);
+      if (!c) return null;
+      if (c.key === 'wait') {
+        var ask = state.pending && state.pending.ask;
+        return reply(M('takeYourTime', { ask: ask || '' }), { kind: state.pending ? 'clarify' : 'info' });
+      }
+      if (c.key === 'repeat' && state.pending) return reply(state.lastSay || state.pending.ask || M('nothingToRepeat'), { repeated: true, kind: 'clarify' });
+      if (c.key === 'notYou') {
+        // whatever the last sentence changed is taken back, and a question it raised is dropped
+        var lastCh = state.history && state.history[state.history.length - 1];
+        state.lastUnknown = null; state.guessedTaskId = null;
+        if (state.pending && /^(?:confirmCreateGuess|more|setup|actOn|disambiguate|askTitle|askTarget|confirmDelete|setSuggest)$/.test(state.pending.type)) {
+          var pt = state.pending.taskId && store.get(state.pending.taskId);
+          if (pt && pt.draft) store.discard(pt.id);
+          state.pending = null;
+        }
+        if (lastCh && lastCh.turn === state.turn - 1) {
+          state.history.pop();
+          store.restore(lastCh.before);
+          state.justUndid = true;
+          resetView();
+          return reply(M('ignoredAndUndone', { what: lastCh.said }), { kind: 'success' });
+        }
+        return reply(M('ignored'));
+      }
+      if (c.key === 'mistake') {
+        var last = state.history && state.history[state.history.length - 1];
+        if (!last) return reply(M('noProblemAgain'));
+        state.pending = { type: 'confirmUndo', what: last.said };
+        return reply(M('offerUndo', { what: last.said }), { kind: 'confirm' });
+      }
+      return null;
+    }
+
+    /** "What did I ask before?", "what did we talk about?" */
+    function doHistory() {
+      // what you asked or told it (not short answers like "yes" / "no", and not this question itself)
+      var mine = learned.history.filter(function (h) {
+        return h.said && !/^what (?:did i|was my)/i.test(h.said) && !nlu.isYes(h.said) && !nlu.isNo(h.said) && !DONE_MORE.test(nlu.tidy(h.said.toLowerCase()));
+      });
+      if (!mine.length) return reply(M('historyNone'), { memoryQuery: true });
+      var last = mine.slice(-4).reverse().map(function (h) {
+        var at = new Date(h.at), when = nlu.startOfDay(at).getTime() === nlu.startOfDay(now()).getTime() ? nlu.formatTime(at) : i18n.formatDue(at.toISOString(), true, now(), 'en');
+        return '"' + h.said + '" (' + when + ')';
+      });
+      return reply(M('historyList', { list: joinAnd(last), n: learned.history.length }), { memoryQuery: true });
+    }
+
+    var JOKES = [
+      'Why did the to-do list go to therapy? It had too many unresolved issues.',
+      'I told my tasks a joke. They did not laugh, they just kept piling up.',
+      'My favourite exercise is a cross between a lunge and a crunch. I call it lunch.',
+      'Why do calendars never get lonely? Their days are always booked.'
+    ];
+    /** Talking with the assistant: "say that again", "that's wrong", "who are you", "speak slower", jokes, the time. */
+    function doChat(key) {
+      var n = now();
+      switch (key) {
+        case 'repeat': return state.lastSay ? reply(state.lastSay, { repeated: true }) : reply(M('nothingToRepeat'));
+        case 'wrong': return reply(M('sorryWrong', { canUndo: !!(state.history && state.history.length) }));
+        case 'who': return reply(M('whoAmI'));
+        case 'there': return reply(M('imHere'));
+        case 'ack': return reply(M('ackChat'));
+        case 'slower': return reply(M('voiceSlower'), { voice: { rate: -0.15 } });
+        case 'faster': return reply(M('voiceFaster'), { voice: { rate: 0.15 } });
+        case 'louder': return reply(M('voiceLouder'), { voice: { volume: 0.15 } });
+        case 'quieter': return reply(M('voiceQuieter'), { voice: { volume: -0.2 } });
+        case 'mute': return reply(M('voiceMuted'), { voice: { mute: true } });
+        case 'unmute': return reply(M('voiceOn'), { voice: { mute: false } });
+        case 'joke': return reply(JOKES[vary ? Math.floor(Math.random() * JOKES.length) : 0]);
+        case 'time': return reply(M('timeNow', { time: nlu.formatTime(n) }));
+        case 'date': return reply(M('dateNow', { date: n.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) }));
+        case 'bye': return reply(M('byeSay'));
+      }
+      return reply(M('ackChat'));
+    }
+
+    var TIPS = [
+      'Start with the smallest task. A quick win makes the next one easier.',
+      'Try 25 minutes of focus, then a 5-minute break. Say "find a slot for 25 minutes" and I will find the time.',
+      'Pick just one important task for today and do it first.',
+      'Put your phone in another room for the next half hour.',
+      'If a task takes less than two minutes, do it now.',
+      'Break a big task into small steps and add the first step as its own task.',
+      'Plan tomorrow tonight: say "plan tomorrow".'
+    ];
+    function doTip() {
+      var late = store.ordered(now()).filter(function (t) { return !t.completed && !t.missed && !t.repeat && t.due && askAt(t) <= now(); });
+      var tip = TIPS[vary ? Math.floor(Math.random() * TIPS.length) : 0];
+      if (late.length) tip = M('tipLate', { title: late[0].title }) + ' ' + tip;
+      return reply(M('tipSay', { tip: tip }));
+    }
+
+    /** "I bought milk", "I went to the gym", "check milk": done, if it really is one of the tasks. */
+    function doDoneClaim(cmd) {
+      var pool = store.ordered(now()).filter(function (t) { return !t.completed; });
+      for (var i = 0; i < cmd.targets.length; i++) {
+        var ct = nlu.cleanTarget(cmd.targets[i]);
+        if (!ct) continue;
+        var ranked = matcher.rank(ct, pool).filter(function (r) { return r.score >= 1; });
+        if (ranked.length === 1 || (ranked.length > 1 && ranked[0].score > ranked[1].score + 0.3)) return doComplete(ranked[0].task, true);
+        if (ranked.length > 1) return askWhich('complete', null, ranked.map(function (r) { return r.task; }), ct);
+      }
+      return execute(cmd.fallback);
+    }
+
+    /* ---------------- undo ---------------- */
+
+    /** "undo": puts the tasks back the way they were before the last change. */
+    function doUndo() {
+      var last = state.history && state.history.pop();
+      if (!last) return reply(M('nothingToUndo'));
+      store.restore(last.before);
+      state.justUndid = true;
+      state.pending = null;
+      state.suspended = [];
+      resetView();
+      return reply(M('undone', { what: last.said }), { kind: 'success' });
+    }
+
     function doList(filter) {
       state.view = { filter: filter || 'all', query: '', resultIds: null };
       var ordered = store.ordered(now());
@@ -1500,6 +2222,17 @@
         state.pending = { type: 'askTarget', intent: intent, payload: payload };
         return { response: reply(M('whichMean'), { kind: 'clarify' }) };
       }
+      // "mark today's tasks done", "delete tomorrow's tasks": the tasks of that day
+      var dayRef = t.match(/^(?:all\s+(?:of\s+)?)?(?:my\s+)?(today|tomorrow|yesterday)(?:'s|s)?(?:\s+(?:tasks?|todos?|ones|list))?$/i);
+      if (dayRef) {
+        var dd = nlu.extractAnyDate(dayRef[1], now()).date;
+        var onDay = dd ? store.ordered(now()).filter(function (x) {
+          if (intent === 'uncomplete') return x.completed && x.due && nlu.startOfDay(new Date(x.due)).getTime() === new Date(dd.y, dd.m, dd.d).getTime();
+          return !x.completed && !!occurrenceOn(x, new Date(dd.y, dd.m, dd.d));
+        }) : [];
+        if (!onDay.length) return { response: reply(M('noneThatDay', { day: dayRef[1].toLowerCase() }), { kind: 'error' }) };
+        return onDay.length === 1 ? { task: onDay[0] } : { tasks: onDay };
+      }
       // "remove pending", "पेंडिंग वाला हटाओ", "પૂરું થયેલું કાઢો"
       var sm = t.match(STATUS_REF);
       if (sm) {
@@ -1599,7 +2332,18 @@
           return reply(M(cmd.lang === 'mix' ? 'langSwitchedMix' : 'langSwitched'), { kind: 'success', switchLang: cmd.lang });
         case 'clearSearch': resetView(); return reply(M('clearSearch'));
         case 'list': return doList(cmd.filter);
-        case 'search': return doSearch(cmd.query);
+        case 'search': return cmd.filters ? doFind(cmd.filters) : doSearch(cmd.query);
+        case 'nextTask': return doNextTask();
+        case 'planDay': return doPlanDay(cmd.day);
+        case 'suggestTime': return doSuggestTime(cmd);
+        case 'freeTime': return doFreeTime(cmd.day);
+        case 'fixDay': return doFixDay(cmd.day);
+        case 'progress': return doProgress(cmd.day);
+        case 'tip': return doTip();
+        case 'chat': return doChat(cmd.key);
+        case 'reminders': return doReminders(cmd);
+        case 'undo': return doUndo();
+        case 'doneClaim': return doDoneClaim(cmd);
         case 'create': {
           // "add time 10 to 7" right after "Work": a detail for Work, not a new task called "Time"
           var lt = state.lastTaskId && store.get(state.lastTaskId);
@@ -1610,7 +2354,16 @@
           }
           return doCreate(cmd.draft);
         }
-        case 'delete': case 'complete': case 'uncomplete': case 'miss': case 'status': return runOnTarget(cmd.intent, cmd.target, null);
+        case 'delete': {
+          var sure = clearDeleteTarget(cmd.target);
+          if (sure) return deleteNow(sure);                                   // "delete gym": no yes/no
+          if (/^(?:the\s+)?(?:last|latest|newest)(?:\s+(?:one|task|item))?$/i.test(nlu.tidy(cmd.target || ''))) {
+            var lastT = store.ordered(now()).filter(function (t) { return !t.completed; }).slice(-1)[0];
+            if (lastT) return askDelete(lastT, 'last');
+          }
+          return runOnTarget('delete', cmd.target, null);
+        }
+        case 'complete': case 'uncomplete': case 'miss': case 'status': return runOnTarget(cmd.intent, cmd.target, null);
         case 'extend': return runOnTarget('extend', cmd.target, { days: cmd.days });
         case 'update': return execUpdate(cmd);
         case 'holiday': return doHoliday(cmd);
@@ -1624,8 +2377,15 @@
     function fallback(text) {
       var t = nlu.tidy(text);
       if (t.replace(/[^\p{L}\p{N}]/gu, '').length < 2) return reply(M('didntCatch'), { kind: 'error' });
+      state.lastUnknown = null;
       // "no", "bas", "that's it" with nothing to answer: just acknowledge
       if (DONE_MORE.test(t) || nlu.isNo(t)) return reply(M('neverMind'));
+      // talk to someone ("are you coming to dinner"), to the assistant ("you didn't…") or about yourself ("I don't…") is not a task
+      if (/(?:^|\s)(?:you|your|yourself|u)(?=\s|$)/i.test(t) || /^(?:i|we)\s+(?:don'?t|do not|didn'?t|did not|can'?t|cannot|am not|'?m not|wasn'?t|was not|think|guess|feel|mean|said|say|wonder)\b/i.test(t) ||
+          /^(?:it|that|this|there|he|she|they)\s+(?:is|was|isn'?t|wasn'?t|'s|are|were)\b/i.test(t)) {
+        noteUnknown(t);
+        return reply(M('notATask'), { kind: 'error' });
+      }
       // "actually 8 am", "10 am to 7 pm", "every weekday" right after a task: change the task we were talking about
       var lastTask = state.lastTaskId && store.get(state.lastTaskId);
       if (lastTask && !lastTask.completed) {
@@ -1646,10 +2406,48 @@
       // (It is only a draft until the user is done, and "cancel" drops it.)
       var draft = nlu.draftFromPhrase(t, now());
       var words = t.split(/\s+/).length;
-      var question = /^(?:what|why|how|when|where|who|which|is|are|can|could|do|does|did|will|would|should|kya|kyu|kaise|kab|kahan|कब|क्या|क्यों|कैसे|શું|કેમ|ક્યારે)\b/i.test(t);
-      if (draft.title && !question && (words <= 8 || draft.goal)) return doCreate(draft);
+      // a question, or something about the past ("I added milk", "we talked") is not a new task
+      // talk to the assistant ("you didn't…") or about yourself ("I don't…", "it is…") is not a task
+      if (/(?:^|\s)(?:you|your|yourself|u)(?=\s|$)/i.test(t) || /^(?:i|we)\s+(?:don'?t|do not|didn'?t|did not|can'?t|cannot|am not|'?m not|wasn'?t|was not|think|guess|feel|mean|said|say|wonder)\b/i.test(t) ||
+          /^(?:it|that|this|there|he|she|they)\s+(?:is|was|isn'?t|wasn'?t|'s|are|were)\b/i.test(t) || /\?$/.test(text)) {
+        noteUnknown(t);
+        return reply(M('notATask'), { kind: 'error' });
+      }
+      var question = /^(?:what|whats|what's|why|how|hows|when|where|wheres|who|which|is|are|can|could|do|does|did|will|would|should|kya|kyu|kaise|kab|kahan|कब|क्या|क्यों|कैसे|શું|કેમ|ક્યારે)\b/i.test(t) ||
+        /^(?:i|i'?ve|we|we'?ve)\s+(?:have\s+|already\s+|just\s+)?[a-z]+ed\b/i.test(t);
+      var sure = draft.parsed && draft.parsed.found || draft.goal || draft.deadline;   // "gym at 7 am", "pay bill before monday"
+      if (draft.title && !question && !sure && words <= 8) {
+        // asked before? use the answer given then
+        var knownAs = learned.known[phraseKey(t)];
+        if (knownAs === 'task') {
+          state.fromMemory = phraseKey(t);
+          var again = doCreate(draft);
+          again.say = M('likeLastTime', { title: draft.title }) + ' ' + again.say.replace(/^Okay, "[^"]*"\.\s*/, '');
+          return again;
+        }
+        if (knownAs === 'notTask') { state.fromMemory = phraseKey(t); return reply(M('notATaskKnown'), { kind: 'error' }); }
+        noteUnknown(t);
+        state.pending = { type: 'confirmCreateGuess', draft: draft, phrase: t };
+        return reply(M('maybeTask', { t: draft.title }), { kind: 'clarify' });
+      }
+      if (draft.title && !question && (words <= 8 || draft.goal)) {
+        // a guess: remember it, so "that means …" can take it back and learn the phrase instead
+        var made = doCreate(draft);
+        state.lastUnknown = t;
+        state.guessedTaskId = state.lastTaskId;
+        if (!draft.parsed || !draft.parsed.found) {          // no date or time: maybe not a task at all; keep it for "what didn't you understand?"
+          var k0 = phraseKey(t);
+          learned.unknown = learned.unknown.filter(function (u) { return u !== k0; }).concat([k0]).slice(-30);
+          saveLearned();
+        }
+        return made;
+      }
+      noteUnknown(t);                                   // not understood: remember it, so it can be taught ("that means …")
+      if (question) return reply(M('notATask'), { kind: 'error' });   // a question is never a task
       if (!draft.title) draft.title = nlu.capitalize(t);
-      state.pending = { type: 'confirmCreateGuess', draft: draft };
+      if (learned.known[phraseKey(t)] === 'task') { state.fromMemory = phraseKey(t); return doCreate(draft); }
+      if (learned.known[phraseKey(t)] === 'notTask') { state.fromMemory = phraseKey(t); return reply(M('notATaskKnown'), { kind: 'error' }); }
+      state.pending = { type: 'confirmCreateGuess', draft: draft, phrase: t };
       return reply(M('guessCreate', { t: t }), { kind: 'clarify' });
     }
 
@@ -1755,14 +2553,15 @@
 
         case 'confirmDuplicate':
         case 'confirmCreateGuess':
+          if (p.type === 'confirmCreateGuess' && p.phrase && (yes || no)) { learned.known[phraseKey(p.phrase)] = yes ? 'task' : 'notTask'; saveLearned(); }
           if (yes) { state.pending = null; return doCreate(p.draft, p.type === 'confirmDuplicate'); }
-          if (no) { state.pending = null; return reply(M('notAdded')); }
+          if (no) { state.pending = null; return reply(M('notAdded') + (p.type === 'confirmCreateGuess' ? ' ' + M('teachHint') : '')); }
           return interrupt(text, M('repromptAdd', { title: p.draft.title || '' }));
 
         case 'askTitle':
           if (no) { state.pending = null; return reply(M('wontAdd')); }
           cmd = parse(text);
-          if (STRONG_INTENTS[cmd.intent] && !(cmd.intent === 'create' && !cmd.draft.title)) { state.pending = null; return execute(cmd); }
+          if (STRONG_INTENTS[cmd.intent] && !(cmd.intent === 'create' && !cmd.draft.title)) { state.pending = null; suspend(p); return execute(cmd); }
           state.pending = null;
           var draft = nlu.buildDraft(nlu.stripPolite(nlu.clean(text)), now());
           if (!draft.parsed.found && p.draft.parsed && p.draft.parsed.found) draft.parsed = p.draft.parsed;
@@ -1775,9 +2574,10 @@
           var strong = matcher.rank(ct, store.all()).filter(function (r) { return r.score >= 1.25; });
           cmd = parse(text);
           if (!strong.length && !nlu.isPronoun(ct) && !nlu.parseIndex(ct) && cmd.intent !== 'unknown' && cmd.intent !== 'empty') {
-            state.pending = null; return execute(cmd);
+            state.pending = null; suspend(p); return execute(cmd);
           }
           state.pending = null;
+          if (p.intent === 'delete') { var named = clearDeleteTarget(ct || text); if (named) return deleteNow(named); }
           return runOnTarget(p.intent, ct || text, p.payload);
 
         case 'confirmDeleteMany':
@@ -1802,6 +2602,7 @@
             if (chosen.length) { state.pending = null; return dispatchMany(p.intent, chosen, p.payload); }
           }
           var choice = pickCandidate(text, candidates);
+          if (choice && p.intent === 'delete') { state.pending = null; return deleteNow(choice); }   // picked it: no second yes/no
           if (choice) { state.pending = null; return dispatch(p.intent, choice, p.payload); }
           return interrupt(text, M('repromptWhich'));
 
@@ -1811,7 +2612,7 @@
           if (!task) return reply(M('gone'));
           if (no) return reply(M('unchanged', { title: task.title }));
           cmd = parse(text);
-          if (STRONG_INTENTS[cmd.intent]) return execute(cmd);
+          if (STRONG_INTENTS[cmd.intent]) { suspend(p); return execute(cmd); }
           return doUpdate(task, { field: p.field, value: nlu.stripPolite(nlu.clean(text)) });
 
         case 'actOn': {
@@ -1841,6 +2642,60 @@
         case 'checkIn':
           return checkInAnswer(p, text);
 
+        case 'askAmPm': {
+          // "morning" / "evening" / "7 pm"
+          state.pending = null;
+          var which = ampmAnswer(nlu.clean(text));
+          if (!which) {
+            cmd = parse(text);
+            if (cmd.intent !== 'unknown' && cmd.intent !== 'empty') { suspend(p); return execute(cmd); }
+            if (!p.tries) { state.pending = Object.assign({}, p, { tries: 1 }); return reply(M('askAmPmAgain'), { kind: 'clarify' }); }
+            which = 'am';
+          }
+          if (p.draft) { setAmPm(p.draft.parsed, which); return doCreate(p.draft, true); }
+          task = store.get(p.taskId);
+          if (!task) return reply(M('gone'));
+          if (p.mode === 'when') {
+            setAmPm(p.pd, which);
+            var dW = nlu.resolveDue(p.pd, now(), null);
+            if (isPast(dW)) dW = futureVersion(dW);
+            task = store.update(task.id, { due: dW.due, dueHasTime: dW.dueHasTime, dueEnd: dW.dueEnd, ampmGuess: false,
+              dayGuess: !!(dW.dueHasTime && !p.pd.date && !(p.rep && (p.rep.repeat || p.rep.days))) }, now());
+            if (p.rep && (p.rep.repeat || p.rep.days)) { task = applyRepeat(task, p.rep); p.asked.repeat = true; }
+            state.lastTaskId = task.id;
+            return startSetup(task, M('scheduled', { title: task.title, when: when(task) }), p.asked || {});
+          }
+          // 'retime': the day changed ("tomorrow"), now the hour is morning or evening
+          var dd0 = new Date(task.due), base0 = dd0.getHours() % 12, len0 = task.dueEnd ? new Date(task.dueEnd) - dd0 : 0;
+          dd0.setHours(which === 'pm' ? base0 + 12 : base0, dd0.getMinutes(), 0, 0);
+          task = store.update(task.id, { due: dd0.toISOString(), dueEnd: len0 ? new Date(dd0.getTime() + len0).toISOString() : null, ampmGuess: false }, now());
+          state.lastTaskId = task.id;
+          resetView();
+          if (task.draft) return startSetup(task, M('moreAdded', { parts: 'set for ' + whenShort(task) }), p.asked || {});
+          return reply(M('correctedTask', { title: task.title, parts: 'set for ' + whenShort(task) }), { kind: 'success', changedId: task.id });
+        }
+
+        case 'confirmUndo':
+          state.pending = null;
+          if (yes) return doUndo();
+          if (no) return reply(M('noProblemAgain'));
+          return null;
+
+        case 'setSuggest': {
+          // "Should I set it for 5 PM?" -> yes / another time / no
+          state.pending = null;
+          if (yes) return applySuggestion(p, p.slot);
+          if (no) return reply(M('neverMind'));
+          var alt = nlu.extractAnyDate(nlu.stripPolite(nlu.clean(text)), now());
+          if (justTime(alt) && alt.time) {
+            var base = new Date(p.slot.start); var at = alt.date ? new Date(alt.date.y, alt.date.m, alt.date.d) : nlu.startOfDay(base);
+            at.setHours(alt.time.h, alt.time.min || 0, 0, 0);
+            if (alt.time.amb && at.getHours() < 7) at.setHours(at.getHours() + 12);
+            return applySuggestion(p, { start: at.getTime(), end: at.getTime() + (p.slot.end - p.slot.start) });
+          }
+          return null;
+        }
+
         case 'offerList':
           state.pending = null;
           if (yes) return doList('all');
@@ -1866,8 +2721,8 @@
           var hd = nlu.extractAnyDate(nlu.stripPolite(nlu.clean(text)), now());
           if (hd.found && hd.date) { p.cmd.parsed = hd; return doHoliday(p.cmd); }
           cmd = parse(text);
-          if (cmd.intent !== 'unknown' && cmd.intent !== 'empty') return execute(cmd);
-          if (!p.tries) { state.pending = { type: 'holidayDay', cmd: p.cmd, tries: 1 }; return reply(M('askHolidayDay'), { kind: 'clarify' }); }
+          if (cmd.intent !== 'unknown' && cmd.intent !== 'empty') { suspend(p); return execute(cmd); }
+          if (!p.tries) { state.pending = { type: 'holidayDay', cmd: p.cmd, tries: 1, ask: p.ask }; return reply(M('askHolidayDay'), { kind: 'clarify' }); }
           return reply(M('neverMind'));
         }
 
@@ -1878,7 +2733,7 @@
           state.pending = null;
           if (no) return reply(M('neverMind'));
           cmd = parse(text);
-          if (STRONG_INTENTS[cmd.intent] && cmd.intent !== 'search') return execute(cmd);
+          if (STRONG_INTENTS[cmd.intent] && cmd.intent !== 'search') { suspend(p); return execute(cmd); }
           return doSearch(cmd.intent === 'search' && cmd.query ? cmd.query : nlu.stripPolite(nlu.clean(text)));
       }
       state.pending = null;
@@ -1886,11 +2741,56 @@
     }
 
     function handle(text) {
+      state.turn = (state.turn || 0) + 1;
+      var before = store.snapshot ? store.snapshot() : null;
+      var res0 = handleInner(text);
+      if (before !== null && res0) {
+        var after = store.snapshot();
+        if (after !== before && !state.justUndid) {
+          state.history = (state.history || []).concat([{ before: before, said: describeChange(before, after) || res0.understood || text, turn: state.turn }]).slice(-10);
+        }
+      }
+      state.justUndid = false;
+      return res0;
+    }
+
+    /** What a change did, in words: 'adding "Milk"', 'deleting "Gym"', 'marking "Bill" done', 'changing "Work"'. */
+    function describeChange(beforeJson, afterJson) {
+      try {
+        var b = JSON.parse(beforeJson), a = JSON.parse(afterJson), byId = function (list) { var m = {}; list.forEach(function (t) { m[t.id] = t; }); return m; };
+        var B = byId(b), A = byId(a), parts = [];
+        a.forEach(function (t) { if (!B[t.id] && !t.parentId) parts.push('adding "' + t.title + '"'); });
+        b.forEach(function (t) { if (!A[t.id] && !t.parentId) parts.push('deleting "' + t.title + '"'); });
+        a.forEach(function (t) {
+          var o = B[t.id];
+          if (!o || t.parentId) return;
+          if (!o.completed && t.completed) parts.push('marking "' + t.title + '" done');
+          else if (o.completed && !t.completed) parts.push('reopening "' + t.title + '"');
+          else if (o.lastDoneAt !== t.lastDoneAt) parts.push('marking "' + t.title + '" done');
+          else if (o.draft && !t.draft) parts.push('adding "' + t.title + '"');
+          else if (JSON.stringify(o) !== JSON.stringify(t)) parts.push('changing "' + t.title + '"');
+        });
+        return parts.length ? parts.slice(0, 2).join(' and ') + (parts.length > 2 ? ' and more' : '') : '';
+      } catch (e) { return ''; }
+    }
+
+    function handleInner(text) {
+      var keep = undoDeleteIfAsked(nlu.clean(text));
+      if (keep) return finishReply(keep, text);
+      var taught = learning(nlu.clean(text));
+      if (taught) return finishReply(taught, text);
+      var aside = asides(nlu.clean(text));
+      if (aside) return finishReply(aside, text);
+      var known = learned.phrases[phraseKey(nlu.clean(text))];
+      if (known) text = known;
       var cleaned = nlu.clean(text);
       var res;
       var draftId = state.pending && /^(?:setup|more|pastFix|clash)$/.test(state.pending.type) ? (state.pending.rootId || state.pending.taskId) : null;
       state.replyLang = state.lang === 'mix' ? nlu.spokenLang(cleaned) : state.lang;
+      var asking = state.pending;
       if (state.pending && cleaned) res = handlePending(cleaned);
+      // the words were another command, not an answer: run it, and ask the question again afterwards
+      if (!res && asking && !state.pending && asking.ask && /^(?:setSuggest|offerList|confirmUndo|clash|actOn|extend|checkIn)$/.test(asking.type)) suspend(asking);
       // a plain "yes" / "ok" when nothing was asked
       if (!res && !state.pending && /^(?:yes|yeah|yep|yup|ok|okay|haan|han|ha|ji|haan ji|ha ji|हाँ|हां|જી|હા)$/i.test(nlu.tidy(cleaned))) res = reply(M('yesNothing'));
       if (!res) {
@@ -1912,7 +2812,15 @@
           res.say = addedText(draft) + ' ' + res.say;
         }
       }
-      res.heard = cleaned;
+      return finishReply(res, text, cleaned);
+    }
+    function finishReply(res, text, cleaned) {
+      if (!res.repeated) state.lastSay = res.say;
+      if (!res.repeated && !res.memoryQuery) {
+        learned.history = learned.history.concat([{ at: now().toISOString(), said: nlu.understoodText(text) || text, reply: res.say }]).slice(-100);
+        saveLearned();
+      }
+      res.heard = cleaned || nlu.clean(text);
       // what we understood, with mishearings fixed ("ad task work" -> "add task work"), to show the user
       res.understood = nlu.understoodText(text);
       res.awaiting = state.pending ? state.pending.type : null;
@@ -1955,6 +2863,8 @@
         return ranked.length ? 1 + Math.min(1.9, ranked[0].score) : 1;
       },
       cancelPending: function () { state.pending = null; },
+      /** the remembered conversation (newest last) */
+      history: function () { return learned.history.slice(); },
       /** next days off for a routine, for the dashboard: [{ date, reason, label }] */
       upcomingOff: function (task, count) { return upcomingOff(task, count || 1, 31); },
       checkDue: checkDue

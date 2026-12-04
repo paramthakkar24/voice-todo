@@ -267,3 +267,24 @@ kbd {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 .rows dd.holiday { color: var(--success); font-weight: 600; }
+
+/* ---------- pop-ups: reminders and "did you finish it?" ---------- */
+.toasts { position: fixed; top: 76px; right: 20px; z-index: 50; display: flex; flex-direction: column; gap: 10px; width: min(380px, calc(100vw - 32px)); pointer-events: none; }
+.toast { pointer-events: auto; display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: start; padding: 14px 14px 14px 16px;
+  background: var(--panel); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 14px; box-shadow: 0 12px 32px rgba(20, 22, 50, .18);
+  opacity: 0; transform: translateY(-8px); transition: opacity .2s, transform .2s; }
+.toast.show { opacity: 1; transform: none; }
+.toast.ask { border-left-color: var(--warn); }
+.toast.brief { border-left-color: var(--success); }
+.toast .t-icon { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
+.toast.ask .t-icon { background: var(--warn-soft); color: var(--warn); }
+.toast.brief .t-icon { background: var(--success-soft); color: var(--success); }
+.toast .t-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.toast .t-title { margin: 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.toast .t-text { margin: 3px 0 0; font-size: 14.5px; line-height: 1.4; color: var(--text); }
+.toast .t-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.toast .t-btn { font: inherit; font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); cursor: pointer; }
+.toast .t-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.toast .t-btn:focus-visible, .toast .t-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.toast .t-close { border: 0; background: transparent; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; padding: 0 2px; }
+@media (max-width: 560px) { .toasts { top: auto; bottom: 16px; right: 16px; left: 16px; width: auto; } }

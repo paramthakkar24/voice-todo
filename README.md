@@ -19,7 +19,7 @@ It is a static site: Vercel serves `index.html`, `styles.css` and `js/` as they 
 
 ## Languages
 
-The app understands **English, Hindi (हिंदी) and Gujarati (ગુજરાતી)**, including all three mixed in one sentence.
+**English** is the default mode. The app also understands **Hindi (हिंदी) and Gujarati (ગુજરાતી)**, including all three mixed in one sentence.
 **Replies are always in English**, whatever language you speak. Screen labels follow the selected mode.
 (The Hindi and Gujarati reply texts are still in `js/i18n.js`; `createAssistant({ replies: 'spoken' })` turns them back on.)
 
@@ -65,6 +65,72 @@ Examples: "कल शाम 5 बजे दूध लेने का टास�
 - A routine shows how it repeats, never "Today": "Every day at 6 AM", "Weekdays (Mon–Fri), 10 AM – 7 PM". Its breaks
   are listed inside its card, not as separate tasks, and are deleted with it.
 
+## Find tasks
+
+- By name or note: "find milk", "search for the sales report", "where is my bill task", "do I have anything about sales".
+- By day or week: "find tasks for tomorrow", "find today's tasks", "find Friday tasks", "show tasks for this week".
+- By time: "find tasks at 6 PM". By status: "find completed / pending / late / missed tasks".
+- By kind: "find my routine tasks", "find goals", "find deadlines", "find tasks with notes". Mix them: "find completed milk".
+- The dashboard shows only the results ("clear search" shows everything). Routines count on every day they happen.
+- "What's my next task?" / "What's next?": the next thing coming up (late tasks are mentioned first).
+
+## Done, not done, undo
+
+- Done: "mark milk as done", "milk done", "the report is finished", "I bought milk", "I went to the gym", "I've called mom",
+  "check milk", "tick off milk", "done with milk", "mark tomorrow's tasks done", "mark first and second as done", "mark all as done".
+  A routine done during the day counts for today ("I went to the gym" at 10 AM after a 7 AM gym).
+- Not done: "mark milk as not done", "read a book is not done", "reopen read a book", "uncheck read a book".
+- "Undo" / "undo that" / "go back" puts back the last change (done, not done, delete, add, edit), one step at a time
+  (the last 10 changes).
+- Safe: "all done" means "I'm finished", not "complete everything"; "I added milk" doesn't create a task.
+
+## Ask the assistant
+
+Answers come from your own tasks (no AI service): late items, the day's timeline, free gaps between 7 AM and 10 PM,
+clashes, deadlines.
+
+- "What should I do today?" / "plan my day" / "plan tomorrow" / "what's important?": late first, then the day in order,
+  your free time with a suggestion for an undated task, and deadlines coming up.
+- "Which time is good for gym?" / "when should I call mom?" / "find a slot for 2 hours tomorrow" / "best time to study":
+  the best free slot (workouts morning or evening, calls midday or evening, shopping in the evening…), then
+  "Should I add it / move it there?" ("yes", or another time).
+- "When am I free tomorrow?" / "do I have free time today?": your free gaps (a break inside work counts as free).
+- "How can I fix my day?" / "any clashes?" / "I'm too busy": finds overlaps and offers to move one, or offers a new time
+  for a late task.
+- "How am I doing?" / "what did I finish today?": done today and this week, what's left, late and missed.
+- "Motivate me" / "I can't focus" / "give me a tip": a short tip (late tasks first).
+
+## Memory
+
+- It remembers the last 100 things you said and its replies (in this browser, `voice-todo.learned`).
+- Before asking "Should I add … as a task?", it checks what you answered last time: a yes means it adds it straight away
+  ("Adding "Groceries", like last time."), a no means it doesn't ask again. "That's wrong", "undo" or "ignore that" right
+  after makes it forget that answer.
+- "What did I ask before?" / "what did we talk about?" / "what was my last question?" read back your recent requests.
+
+## Talking, not tasks
+
+- "Wait" / "hold on" / "one sec" / "let me think": a pause. The open question stays ("Sure, take your time. Should I delete …?").
+- "Say that again" / "what?" / "I didn't get it" / "pardon": repeats the last reply.
+- "Oops" / "I made a mistake" / "my bad": "Should I undo adding "Call mom"?". "Undo" also says what it took back.
+- "I was talking to someone else" / "not you" / "ignore that": what the last sentence changed is taken back.
+- "That's wrong" / "you didn't understand me", "who are you", "are you there", "what time is it", "what's the date",
+  "tell me a joke", "bye": short fitting answers.
+- "Speak slower / faster", "louder / softer", "be quiet" (replies on screen only), "talk again": remembered in this browser.
+- Never a task: questions, talk to someone ("are you coming to dinner?"), talk to the assistant ("you…"), or about yourself
+  ("I don't…", "it is raining"). A phrase that might be a task but has no date or time is asked about first:
+  "Should I add "Groceries" as a task, or did you mean something else?". With a time ("gym at 7 am") it's added directly.
+
+## Teaching it new phrases
+
+- When it doesn't understand (or guesses a task you didn't mean), say **"that means …"** with the command:
+  "whats cooking on my plate" → "that means show my tasks". The wrong guess is removed, and from then on that phrase
+  does that command.
+- Or teach ahead: "when I say good night, plan tomorrow".
+- "What have you learned?" lists them, "forget good night" removes one, "what didn't you understand?" lists the last
+  phrases it didn't get, so you can teach them.
+- Learned phrases are saved in this browser (`voice-todo.learned`) and survive a refresh.
+
 ## Staying on the same task
 
 While a task is being set up, everything you say is about that task until you clearly start something else
@@ -79,6 +145,28 @@ Saying the names of tasks you already have ("time and work") asks what to do wit
 - "learn guitar in 2 months", "1 month goal lose 5 kg", "30 day challenge no sugar", "2 mahine me guitar sikhna" →
   title "Learn guitar", due in 2 months, note "2-month goal, finish by February 3, 2027", and a "62 days left" row.
   ("for 1 month" without "goal" still means a task that repeats for a month.)
+
+## Timeline, reminders and pop-ups
+
+- The To do tab is one timeline, by each task's next time: **Late** (time passed, not answered yet) → **Today** →
+  **Tomorrow** → **Later** → **Goals** → **No date**. Within a day, timed tasks come first (7 AM, 10 AM, …), then tasks
+  with only a date. A routine you finish or miss moves to its next day, so the next task comes to the top.
+  The order updates by itself every 30 seconds.
+- Reminders (while the app is open): a good-morning list of today's tasks (once, 6 AM–noon), "Reminder: "Gym" at
+  7 AM, in 10 minutes", and "It's 7 AM, time for "Gym"". Then, after the time (the end of a range, or 30 minutes after
+  a task at a time): "Did you finish "Gym"?".
+- Each one shows as a pop-up card (Done / Missed / Later on the question; "Don't remind me about this" on a reminder)
+  and, when the tab is in the background, as a system notification (permission is asked once, when you first listen).
+- "Stop reminders" / "turn on reminders", "don't remind me about gym", "remind me 30 minutes before".
+  With reminders off it still asks whether you finished a task.
+- A time without a day ("gym at 7", or "7" as the answer to "When?"): it asks "Gym at 7 PM: today, tomorrow, or every day?".
+  If it guessed AM/PM and you then say "tomorrow", it asks "morning or evening?" again. What you said clearly (a day,
+  "am"/"pm") is never asked again.
+- Replies say what they do, like a person: "Adding task "Job"." / "Creating task "Job"." (when you said "create"),
+  "Added "Lunch break"…", "No worries, I won't add it.", "Sure, I'll keep it."
+- If you ask something else in the middle of a question, it answers that and then asks the old question again (once).
+- A time without AM / PM: "gym at 7" means 7 PM once this morning's 7 is gone; if both are still ahead ("gym tomorrow at 7")
+  it asks "morning or evening?". "Breakfast at 8" is morning, "dinner at 8" evening, 1–5 o'clock afternoon.
 
 ## Done, late or missed
 
@@ -168,7 +256,11 @@ After 5 PM the assistant says "Reminder: tomorrow is a holiday from "Work" (Sund
 - "Search for my assignment task" / "Clear search"
 - "Update my meeting task to 11 AM" / "Rename X to Y" / "Add a note to X saying …" / "Remove the due date from X"
 - "Mark my assignment as completed" / "Mark it as not done"
-- "Delete my assignment task", then "Yes"
+- Delete: a clear name with one match ("delete gym") is deleted at once: "Deleted "Gym". Say "undo" if you didn't mean that."
+  Right after, "don't delete" / "no wait" / "keep it" / "bring it back" / "undo" (or "नहीं", "રહેવા દો") brings it back;
+  saying nothing leaves it deleted. It asks first when it isn't clear: several matches ("delete meeting" → which one?
+  picking one deletes it), "delete it", "delete task 2", "delete last" ("Do you want to delete the last task, "Gym"?"),
+  or two or more tasks ("delete all", "first and second").
 - "Task number 2", "the first one", and "it" all work as task references
 - Several tasks at once: "delete first and second", "remove task 1 and 3", "mark both as done", "delete all completed tasks",
   or answer "which one?" with "first and second" / "both" / "all of them". Deleting several tasks asks once to confirm.

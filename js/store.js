@@ -18,14 +18,30 @@
   }
 
   /** Which section of the dashboard a task belongs to: 'today' | 'repeat' | 'upcoming' | 'goal' | 'someday' | 'done'. */
+  /**
+   * Where a task sits in the to-do timeline, by its next time (routines included):
+   * 'late' (its time has passed, not done yet) | 'today' | 'tomorrow' | 'upcoming' | 'goal' | 'someday' | 'missed' | 'done'.
+   */
   function groupOf(t, now) {
     if (t.completed) return 'done';
     if (t.missed) return 'missed';
-    if (t.repeat) return 'repeat';
-    if (t.goal) return 'goal';
+    if (t.goal && !t.repeat) return 'goal';
     if (!t.due) return 'someday';
-    var end = new Date(now); end.setHours(23, 59, 59, 999);
-    return new Date(t.due) <= end ? 'today' : 'upcoming';
+    now = new Date(now);
+    var due = new Date(t.due), day0 = new Date(now); day0.setHours(0, 0, 0, 0);
+    // late once it is over: the end of a "10 to 7" task, 30 minutes after a task at a time, or the day after a date
+    var over = t.dueHasTime ? (t.dueEnd ? new Date(t.dueEnd) : new Date(due.getTime() + 30 * 60000)) < now : due < day0;
+    if (over) return 'late';
+    var end = new Date(day0); end.setDate(end.getDate() + 1);
+    if (due < end) return 'today';
+    end.setDate(end.getDate() + 1);
+    return due < end ? 'tomorrow' : 'upcoming';
+  }
+
+  function timeKey(t) {
+    var d = new Date(t.due);
+    if (!t.dueHasTime) d.setHours(23, 59, 0, 0);
+    return d.getTime();
   }
 
   function createStore(storage, key) {
@@ -53,6 +69,9 @@
       groupOf: groupOf,
       isPersistent: function () { return persistent; },
       reload: function () { tasks = load(); },
+      /** A copy of everything (for "undo"), and putting a copy back. */
+      snapshot: function () { return JSON.stringify(tasks); },
+      restore: function (json) { try { tasks = JSON.parse(json); save(); return true; } catch (e) { return false; } },
       // drafts (tasks still being set up) are not part of the list yet
       all: function () { return tasks.filter(function (t) { return !t.draft; }); },
       get: function (id) { return tasks.find(function (t) { return t.id === id; }) || null; },
@@ -75,7 +94,10 @@
           offDays: data.offDays || [],            // regular days off: weekday numbers ("Sunday off" = [0])
           offNth: data.offNth || [],              // regular days off in the month: [{ n: [2, 4], wd: 6 }] = 2nd & 4th Saturday
           parentId: data.parentId || null,        // breaks added for a work task
-          goal: data.goal || null,                // "2 months": a goal to reach by the due date
+          goal: data.goal || null,
+          noRemind: !!data.noRemind,
+          ampmGuess: !!data.ampmGuess,
+          dayGuess: !!data.dayGuess,              // "at 7" with no day: the day was picked by the clock            // "at 7" with no AM/PM: the hour was picked by the clock              // "don't remind me about gym"                // "2 months": a goal to reach by the due date
           deadline: data.deadline || null,        // 'before' | 'by': "pay bill before Monday" (due by that day)
           draft: !!data.draft,                    // true while the assistant is still asking about it
           completed: false,
@@ -131,12 +153,13 @@
         var top = tasks.filter(function (t) {
           return !t.draft && !(t.parentId && tasks.some(function (p) { return p.id === t.parentId; }));
         });
-        var rank = { today: 0, repeat: 1, upcoming: 2, goal: 3, someday: 4 };
+        var rank = { late: 0, today: 1, tomorrow: 2, upcoming: 3, goal: 4, someday: 5 };
         var missed = top.filter(function (t) { return !t.completed && t.missed; }).sort(function (a, b) { return (b.missedAt || '') < (a.missedAt || '') ? -1 : 1; });
         var pending = top.filter(function (t) { return !t.completed && !t.missed; }).sort(function (a, b) {
           var ga = rank[groupOf(a, now)], gb = rank[groupOf(b, now)];
           if (ga !== gb) return ga - gb;
-          if (a.due && b.due) return a.due < b.due ? -1 : a.due > b.due ? 1 : 0;
+          // by time; a task with only a date comes after that day's timed tasks
+          if (a.due && b.due) { var ka = timeKey(a), kb = timeKey(b); return ka < kb ? -1 : ka > kb ? 1 : 0; }
           if (a.due) return -1;
           if (b.due) return 1;
           return a.createdAt < b.createdAt ? -1 : 1;
