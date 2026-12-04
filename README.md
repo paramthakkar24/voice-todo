@@ -11,6 +11,12 @@ npm test         # unit tests for command understanding and conversation flows
 
 You don't need to install anything. It needs Node 18 or later and runs on Chrome or Edge. Open it via `http://localhost`, because browsers only allow the microphone on https or localhost.
 
+## Hosting
+
+Live: https://voice-todo-beryl.vercel.app (Vercel, deploys on every push to `main`).
+It is a static site: Vercel serves `index.html`, `styles.css` and `js/` as they are, with no build step.
+`scripts/serve.js` is only for local development (`npm start`).
+
 ## Languages
 
 The app understands **English, Hindi (हिंदी) and Gujarati (ગુજરાતી)**, including all three mixed in one sentence.

@@ -1,11 +1,12 @@
-// Minimal static file server for local development (no dependencies).
+// Minimal static file server for local development only (no dependencies). Not used on Vercel,
+// which serves the files as a static site. Kept out of the root so Vercel doesn't run it as a server.
 // http://localhost counts as a secure context, which browsers require for microphone access.
 'use strict';
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
-const ROOT = __dirname;
+const ROOT = path.join(__dirname, '..');
 const PORT = Number(process.env.PORT) || 5173;
 const HOST = process.env.HOST || 'localhost';
 const TYPES = {
