@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voice Todo</title>
+  <meta name="description" content="A todo list you manage entirely with your voice — in English, Hindi or Gujarati.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%235b5bd6'/%3E%3Cpath d='M12 4a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V7a3 3 0 0 0-3-3Zm-5 8a5 5 0 0 0 10 0M12 17v3' stroke='white' stroke-width='1.8' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 3.5a3 3 0 0 0-3 3V12a3 3 0 0 0 6 0V6.5a3 3 0 0 0-3-3Z"/><path d="M6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3.5" fill="none"/></svg>
+      </span>
+      <span>Voice Todo</span>
+    </div>
+    <div class="topbar-right">
+      <div id="lang-switch" class="lang-switch" role="group" aria-label="Language">
+        <button type="button" data-lang="mix" aria-pressed="true" title="Hindi + English + Gujarati, mixed">Mix</button>
+        <button type="button" data-lang="en" aria-pressed="false">English</button>
+        <button type="button" data-lang="hi" aria-pressed="false" lang="hi">हिंदी</button>
+        <button type="button" data-lang="gu" aria-pressed="false" lang="gu">ગુજરાતી</button>
+      </div>
+      <div id="status" class="status" data-state="idle" role="status" aria-live="polite">
+        <span class="status-dot" aria-hidden="true"></span><span id="status-text">Not listening</span>
+      </div>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden role="alert"></div>
+  <div id="voice-note" class="banner" hidden></div>
+
+  <main class="layout">
+    <!-- Voice assistant -->
+    <section class="panel assistant" aria-labelledby="assistant-heading">
+      <h2 id="assistant-heading" class="panel-title" data-i18n="assistant">Assistant</h2>
+
+      <div class="mic-area">
+        <button id="mic" class="mic" type="button" aria-pressed="false" aria-label="Start listening">
+          <span class="mic-ring" aria-hidden="true"></span>
+          <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path class="fill" d="M12 3a3.2 3.2 0 0 0-3.2 3.2v5.6a3.2 3.2 0 0 0 6.4 0V6.2A3.2 3.2 0 0 0 12 3Z"/>
+            <path d="M6 11.5a6 6 0 0 0 12 0M12 17.5V21M8.5 21h7"/>
+          </svg>
+          <svg class="stop-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+        </button>
+        <canvas id="wave" class="wave" width="560" height="72" aria-hidden="true"></canvas>
+        <p class="keys" data-i18n-html="keys">Press <kbd>Space</kbd> to start or stop listening · <kbd>Esc</kbd> to stop</p>
+      </div>
+
+      <div class="bubble heard">
+        <span class="bubble-label" data-i18n="youSaid">You said</span>
+        <p id="heard" class="bubble-text placeholder" data-i18n="heardPlaceholder">Your words will appear here.</p>
+      </div>
+      <div class="bubble reply" id="reply-bubble" data-kind="info">
+        <span class="bubble-label" data-i18n="reply">Assistant</span>
+        <p id="reply" class="bubble-text" data-i18n="greeting">Hi! Press the microphone or the space bar, then say something like “Add a task to buy milk tomorrow.”</p>
+      </div>
+
+      <details class="examples">
+        <summary data-i18n="thingsToSay">Things you can say</summary>
+        <ul id="examples"></ul>
+      </details>
+
+      <div class="history">
+        <h3 class="history-title" data-i18n="recent">Recent</h3>
+        <ol id="log" class="log" data-empty="No commands yet."></ol>
+      </div>
+    </section>
+
+    <!-- Todo dashboard -->
+    <section class="panel board" aria-labelledby="board-heading">
+      <div class="board-head">
+        <h2 id="board-heading" class="panel-title" data-i18n="myTasks">My tasks</h2>
+        <div class="stats">
+          <div class="stat"><span id="stat-pending" class="stat-num">0</span><span class="stat-label" data-i18n="pending">Pending</span></div>
+          <div class="stat"><span id="stat-today" class="stat-num">0</span><span class="stat-label" data-i18n="dueToday">Due today</span></div>
+          <div class="stat"><span id="stat-overdue" class="stat-num">0</span><span class="stat-label" data-i18n="overdue">Late</span></div>
+          <div class="stat"><span id="stat-missed" class="stat-num">0</span><span class="stat-label" data-i18n="missed">Missed</span></div>
+          <div class="stat"><span id="stat-done" class="stat-num">0</span><span class="stat-label" data-i18n="completed">Completed</span></div>
+        </div>
+      </div>
+
+      <div id="search-banner" class="search-banner" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+        <span id="search-text"></span>
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="Task sections">
+        <button type="button" class="tab" role="tab" id="tab-todo" data-tab="todo" aria-selected="true" aria-controls="pending-col"><span data-i18n="pending">To do</span> <span id="pending-count" class="count">0</span></button>
+        <button type="button" class="tab" role="tab" id="tab-missed" data-tab="missed" aria-selected="false" aria-controls="missed-col"><span data-i18n="missed">Missed</span> <span id="missed-count" class="count">0</span></button>
+        <button type="button" class="tab" role="tab" id="tab-done" data-tab="done" aria-selected="false" aria-controls="done-col"><span data-i18n="completed">Completed</span> <span id="done-count" class="count">0</span></button>
+      </div>
+      <div class="columns single">
+        <div class="column" id="pending-col" role="tabpanel" aria-labelledby="tab-todo">
+          <ul id="pending-list" class="tasks"></ul>
+          <p id="pending-empty" class="empty"></p>
+        </div>
+        <div class="column" id="missed-col" role="tabpanel" aria-labelledby="tab-missed" hidden>
+          <ul id="missed-list" class="tasks"></ul>
+          <p id="missed-empty" class="empty"></p>
+        </div>
+        <div class="column" id="done-col" role="tabpanel" aria-labelledby="tab-done" hidden>
+          <ul id="done-list" class="tasks"></ul>
+          <p id="done-empty" class="empty"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="js/indic.js"></script>
+  <script src="js/nlu.js"></script>
+  <script src="js/matcher.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/assistant.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

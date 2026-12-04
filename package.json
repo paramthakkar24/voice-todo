@@ -1,0 +1,13 @@
+{
+  "name": "voice-todo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A todo list managed entirely by voice (Web Speech API).",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/nlu.test.js tests/assistant.test.js tests/indic.test.js tests/mix.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
