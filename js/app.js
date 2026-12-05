@@ -79,7 +79,7 @@
     setBarPlaceholder();
   }
   // voice and typing share one box: while listening it says so, and shows the words as they come in
-  var DEFAULT_PLACEHOLDER = 'Speak or type a task…';
+  var DEFAULT_PLACEHOLDER = 'Add a to-do…';
   var liveWords = '';
   setTimeout(setBarPlaceholder, 0);
   function setBarPlaceholder() {
@@ -114,6 +114,10 @@
   function showReply(text, kind) {
     hasReplied = true;
     ui.reply.textContent = text;
+    var sr = document.getElementById('simple-reply');
+    if (sr) { sr.textContent = text; sr.dataset.kind = kind || 'info'; }
+    var tgl = document.getElementById('assist-toggle');
+    if (tgl && !document.body.classList.contains('assist-open')) tgl.classList.add('has-new');
     ui.replyBubble.dataset.kind = kind || 'info';
     ui.replyBubble.classList.remove('thinking');
     if (heardMsg && ui.heard.classList.contains('placeholder')) heardMsg.hidden = true;   // nothing said yet
@@ -151,6 +155,30 @@
     if (heardMsg) heardMsg.hidden = !you || you === '✋';
     ui.replyBubble.dataset.tag = !you ? '🔔 Reminder' : you === '✋' ? '✋ By hand' : '';
     chatStarted(); scrollChat();
+    drawSimpleAssist();
+  }
+  /** The assistant box under the input: what you said, the reply, and the last few messages. */
+  function drawSimpleAssist() {
+    var box = document.getElementById('sassist'); if (!box) return;
+    var last = turns[turns.length - 1];
+    box.hidden = false;
+    if (!last) {
+      document.getElementById('simple-reply').innerHTML = 'Type or say a to-do, like <b>“Gym tomorrow at 7 pm”</b>. I can also find, finish or plan your tasks: <b>“Done gym”</b>, <b>“Plan my day”</b>.';
+      document.getElementById('simple-reply').dataset.kind = 'hint';
+      document.getElementById('sassist-more').hidden = true;
+      return;
+    }
+    document.getElementById('sassist-you').textContent = !last.you ? '🔔 Reminder' : last.you === '✋' ? '✋ By hand' : last.you;
+    var log = document.getElementById('sassist-log'); log.innerHTML = '';
+    turns.slice(-9, -1).forEach(function (t) {
+      var li = document.createElement('li');
+      var y = document.createElement('span'); y.className = 'sl-you'; y.textContent = !t.you ? '🔔' : t.you === '✋' ? '✋ By hand' : t.you;
+      var r = document.createElement('span'); r.className = 'sl-bot'; r.textContent = t.bot;
+      li.appendChild(y); li.appendChild(r); log.appendChild(li);
+    });
+    var more = document.getElementById('sassist-more');
+    more.hidden = turns.length < 2;
+    more.textContent = (log.hidden ? 'Show' : 'Hide') + ' conversation (' + (Math.min(turns.length, 9) - 1) + ')';
   }
 
   /* ---------- text to speech ---------- */
@@ -478,6 +506,7 @@
   /* ---------- listening on/off ---------- */
 
   function startListening() {
+    if (!document.body.classList.contains('assist-open') && typeof setAssist === 'function') setAssist(true, false);
     if (!SpeechRecognition) { showUnsupported(); return; }
     if (!window.isSecureContext) {
       micProblem('Insecure page', 'Microphone access needs <em>https://</em> or <em>http://localhost</em>. Open the app from the local server URL.');
@@ -790,9 +819,14 @@
     });
     document.getElementById('when-cal').hidden = W.mode !== 'dates';
     if (W.mode === 'dates') drawWhenCal();
-    var forRow = document.getElementById('repeat-until-row'), sel = document.getElementById('repeat-until');
-    forRow.hidden = !/^(?:weekdays|daily|days|dates)$/.test(W.mode || '');
-    sel.querySelector('option[value="once"]').textContent = W.mode === 'dates' ? 'Once (Only These Dates)' : 'Once (This Week)';
+    var forRow = document.getElementById('repeat-until-row'), sel = document.getElementById('repeat-until'), addEnd = document.getElementById('add-end');
+    // "For": shown for Working Days and Pick Day / Date (Days or Dates); Every Day simply repeats every day
+    forRow.hidden = !/^(?:weekdays|days|dates)$/.test(W.mode || '');
+    addEnd.hidden = true;
+    var o = function (v) { return sel.querySelector('option[value="' + v + '"]'); };
+    document.querySelector('#repeat-until-row .ru-label').textContent = 'For';
+    o('once').textContent = 'Once'; o('month').hidden = false; o('month').textContent = 'This Month';
+    o('year').textContent = 'This Year'; o('always').textContent = 'Always';
     var ko = sel.querySelector('option[value="keep"]'); ko.hidden = !W.keepUntil; ko.textContent = W.keepUntil;
     sel.value = W.howLong;
     // 29th–31st repeated every month: not every month has them
@@ -833,7 +867,7 @@
     }
   }
   function whenReset() {
-    W = { mode: null, days: [], dates: [], howLong: 'once', view: today0(), keepText: '', keepUntil: '', ackShort: false };   // For: Once by default
+    W = { mode: null, days: [], dates: [], howLong: 'always', view: today0(), keepText: '', keepUntil: '', ackShort: false, showEnd: false };
   }
   function whenInit() {
     var f = editDlg && editDlg.querySelector('form');
@@ -850,7 +884,8 @@
         if (W.mode === w) { W.mode = null; changed(); return; }                 // tap again: no date
         W.mode = w;
         if (W.howLong === 'keep') { W.howLong = 'once'; W.keepUntil = ''; }
-        if (w === 'dates' && !W.dates.length) W.howLong = 'once';                    // dates: just those days, unless For says more
+        // Every Day repeats every day; Working Days and Pick Day / Date start on "Once"
+        W.howLong = w === 'daily' ? 'always' : 'once';
         if (w === 'dates') W.view = W.view || today0();
         changed();
       });
@@ -862,7 +897,7 @@
         if (W.mode === k) return;
         W.mode = k; W.lastPick = k;
         if (W.howLong === 'keep') { W.howLong = 'once'; W.keepUntil = ''; }
-        if (k === 'dates' && !W.dates.length) W.howLong = 'once';
+        W.howLong = 'once';                                                            // Days or Dates: "Once" to start with
         if (k === 'dates') W.view = W.view || today0();
         changed();
       });
@@ -884,6 +919,7 @@
     Array.prototype.forEach.call(document.querySelectorAll('.wcal-nav'), function (b) {
       b.addEventListener('click', function () { var v = W.view || today0(); W.view = new Date(v.getFullYear(), v.getMonth() + Number(b.dataset.step), 1); drawWhenCal(); });
     });
+    document.getElementById('add-end').addEventListener('click', function () { W.showEnd = true; changed(); document.getElementById('repeat-until').focus(); });
     document.getElementById('repeat-until').addEventListener('change', function () {
       W.howLong = this.value; if (W.howLong !== 'keep') W.keepUntil = '';
       W._onceChosen = W.howLong === 'once';
@@ -1175,6 +1211,67 @@
     });
   }
 
+  var addMore = document.getElementById('add-more');
+  if (addMore) addMore.addEventListener('click', function () {
+    var typed = typeBox.value.trim(), ad = document.getElementById('add-date'), at = document.getElementById('add-time');
+    openAdd();
+    var f = editDlg.querySelector('form');
+    if (typed) f.title.value = typed;
+    if (ad.value) { W.mode = 'dates'; W.dates = [ad.value]; W.howLong = 'once'; W.view = new Date(ad.value + 'T00:00'); whenDraw(); renderExtras(); }
+    if (at.value) { f.time.value = at.value; }
+    typeBox.value = ''; ad.value = ''; at.value = '';
+  });
+  setTimeout(drawSimpleAssist, 0);
+  var newTask = document.getElementById('new-task');
+  if (newTask) newTask.addEventListener('click', function () {
+    if (typeBox.value.trim()) { typeForm.requestSubmit ? typeForm.requestSubmit() : typeForm.dispatchEvent(new Event('submit', { cancelable: true })); return; }
+    openAdd();
+  });
+  var exList = document.getElementById('examples');
+  if (exList) exList.addEventListener('click', function (e) {
+    var li = e.target.closest('li'); if (!li) return;
+    typeBox.value = li.textContent.replace(/^[“"]|[”"]$/g, '');
+    var d = exList.closest('details'); if (d) d.open = false;
+    typeBox.focus();
+  });
+  // the real time arrived from the internet: redraw with it
+  window.addEventListener('vt-clock', function () { render(); drawSimpleAssist(); });
+  /* the Assistant: a section that opens from its button (remembered); opens by itself when the mic starts */
+  var ASSIST_KEY = 'voice-todo.assist';
+  function assistOpen() { return document.body.classList.contains('assist-open'); }
+  function setAssist(open, focus) {
+    document.body.classList.toggle('assist-open', !!open);
+    var tg = document.getElementById('assist-toggle');
+    if (tg) { tg.setAttribute('aria-expanded', String(!!open)); if (open) tg.classList.remove('has-new'); }
+    try { localStorage.setItem(ASSIST_KEY, open ? 'open' : 'closed'); } catch (e) { /* not saved */ }
+    if (open) { scrollChat(); var log = document.querySelector('.sbottom .sassist-body'); if (log) log.scrollTop = log.scrollHeight; if (focus) typeBox.focus(); }
+  }
+  (function () {
+    var saved = null; try { saved = localStorage.getItem(ASSIST_KEY); } catch (e) { /* none */ }
+    setAssist(saved === 'open', false);
+    var tg = document.getElementById('assist-toggle'), cl = document.getElementById('assist-close');
+    if (tg) tg.addEventListener('click', function () { setAssist(!assistOpen(), true); });
+    if (cl) cl.addEventListener('click', function () { setAssist(false); if (tg) tg.focus(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && assistOpen() && window.matchMedia('(max-width: 960px)').matches && !(editDlg && editDlg.open)) setAssist(false);
+    });
+    // a click on an empty part of the page closes it (not on tasks, buttons, inputs, menus or the form)
+    document.addEventListener('click', function (e) {
+      if (!assistOpen() || (editDlg && editDlg.open)) return;
+      var t = e.target;
+      if (!t || !t.closest || !document.documentElement.contains(t)) return;   // (a click below the page lands on <html>: that counts too)
+      if (t.closest('#sbottom, #assist-toggle, .srow, button, a, input, select, textarea, label, summary, details, dialog, .status-menu, .picker-pop, .toast, .toasts, .remind-menu, .lang-menu, .topbar')) return;
+      setAssist(false);
+    });
+  })();
+  var showDoneBtn = document.getElementById('show-done');
+  if (showDoneBtn) showDoneBtn.addEventListener('click', function () { showDone = !showDone; render(); });
+  var sMore = document.getElementById('sassist-more');
+  if (sMore) sMore.addEventListener('click', function () {
+    var log = document.getElementById('sassist-log'); log.hidden = !log.hidden;
+    sMore.setAttribute('aria-expanded', String(!log.hidden)); drawSimpleAssist();
+  });
+
   /* click somewhere else and things close by themselves */
   if (editDlg) {
     // the form: a click on the dark area around it (the dialog itself, not its content) closes it
@@ -1191,7 +1288,7 @@
     // "Things You Can Say"
     Array.prototype.forEach.call(document.querySelectorAll('details.examples[open]'), function (d) { if (!d.contains(e.target)) d.open = false; });
     // a card's open details: a click outside that card closes them
-    if (expanded.length && !(editDlg && editDlg.open) && !e.target.closest('.task[data-id="' + expanded[0] + '"]') && !e.target.closest('.toast, .toasts')) {
+    if (expanded.length && !(editDlg && editDlg.open) && !e.target.closest('.task[data-id="' + expanded[0] + '"], .srow[data-key="' + expanded[0] + '"]') && !e.target.closest('.toast, .toasts')) {
       expanded = []; render();
     }
   });
@@ -1383,7 +1480,20 @@
       var text = typeBox.value.trim();
       if (!text) return;
       typeBox.value = '';
-      onFinalSpeech(nlu.fixTypos(text));   // spelling mistakes fixed, then understood exactly like speech
+      // the box says "Add new task": plain words are a new task; commands, questions and answers go as they are
+      var t = nlu.fixTypos(text);
+      var intent = (nlu.parseCommand(t, new Date()) || {}).intent;
+      var ad = document.getElementById('add-date'), at = document.getElementById('add-time');
+      var picked = !!((ad && ad.value) || (at && at.value));
+      var hasVerb = /^(?:add|create|new|make|remind)\b/i.test(t);
+      if ((intent === 'unknown' || picked) && !assistant.hasPending() && !hasVerb) t = 'add ' + t;
+      if (picked && /^(?:add|create|new|make|remind)\b/i.test(t)) {
+        // the picked date and time go with the words: "add pay bill on December 12 at 5:30 pm"
+        if (ad.value) { var dd = new Date(ad.value + 'T00:00'); t += ' on ' + dd.toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) + (dd.getFullYear() !== new Date().getFullYear() ? ' ' + dd.getFullYear() : ''); }
+        if (at.value) { var hm = at.value.split(':'), hh = +hm[0]; t += ' at ' + ((hh % 12) || 12) + ':' + hm[1] + (hh >= 12 ? ' pm' : ' am'); }
+        ad.value = ''; at.value = '';
+      }
+      onFinalSpeech(t);   // spelling mistakes fixed, then understood exactly like speech
       typeBox.focus();
     });
   }
@@ -1395,7 +1505,7 @@
 
   function locale() { return lang() === 'hi' ? 'hi-IN' : lang() === 'gu' ? 'gu-IN' : 'en-US'; }
   function shortDate(d, withYear) {
-    var o = { month: 'short', day: 'numeric' };
+    var o = { weekday: 'short', month: 'short', day: 'numeric' };      // "Mon, Dec 14": the day name with the date
     if (withYear) o.year = 'numeric';
     return new Date(d).toLocaleDateString(locale(), o);
   }
@@ -1528,7 +1638,8 @@
       row('row_when', whenRow);
       if (!task.completed) {
         var nx = nextRun(task);
-        row('row_next', cap(VT.i18n.formatDue(nx.toISOString(), task.dueHasTime, now, lang())), state);
+        // "Mon, Dec 7 · 10 AM": the day name and the date, then the time
+        row('row_next', shortDate(nx) + (task.dueHasTime ? ' · ' + nlu.formatTime(nx) : ''), state);
       }
     } else if (task.due) {
       var whenTxt = cap(VT.i18n.formatDue(task.due, task.dueHasTime, now, lang())) + (task.dueEnd && task.dueHasTime ? ' – ' + nlu.formatTime(new Date(task.dueEnd)) : '');
@@ -1638,7 +1749,290 @@
   function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
 
   var activeTab = 'todo', lastFilterKey = '', expanded = [];
-  function render() {
+  /* ---------- the simple list: checkbox, name (click to edit), × ---------- */
+  /** The small time pill: Today / Tomorrow + time; later days show the day and date ("Tue, Jan 12 · 4:30 PM").
+   *  Repeating tasks show their next day, the time and the repeat ("Mon, Dec 7 · 10 AM – 7 PM · Every day"). */
+  function simpleWhen(task, now) {
+    if (!task.due) return task.repeat ? VT.i18n.repeatText(task, 'en', true) : '';
+    var d = task.repeat && !task.completed ? nextRun(task) : new Date(task.due);
+    var t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()), d0 = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    var days = Math.round((d0 - t0) / 864e5);
+    var day = days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : days === -1 ? 'Yesterday'
+      : d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) + (d.getFullYear() !== now.getFullYear() ? ', ' + d.getFullYear() : '');
+    var parts = [day];
+    if (task.dueHasTime) parts.push(task.repeat ? clockAt(task, d) : clock(task));
+    if (task.repeat) parts.push(VT.i18n.repeatText(task, 'en', true));
+    return parts.join(' · ');
+  }
+  /** "10 AM – 7 PM" for a repeating task on day d. */
+  function clockAt(task, d) {
+    var st = new Date(task.due), s1 = new Date(d); s1.setHours(st.getHours(), st.getMinutes(), 0, 0);
+    if (!task.dueEnd) return nlu.formatTime(s1);
+    var len = new Date(task.dueEnd) - st;
+    return nlu.formatTime(s1) + ' – ' + nlu.formatTime(new Date(s1.getTime() + len));
+  }
+  var showDone = false;
+  var SECTION_NAMES = { late: 'Late', missed: 'Missed', today: 'Today', tomorrow: 'Tomorrow', upcoming: 'Upcoming', goal: 'Goals', someday: 'Someday' };
+  var SECTION_ORDER = ['late', 'missed', 'today', 'tomorrow', 'upcoming', 'goal', 'someday'];
+  /** One row: round checkbox, name (click to edit), a small time pill; details and delete on hover. */
+  function simpleRow(task, number, now, asNext) {
+    var full = taskItem(task, number, now);                 // the full card, so every detail is the same as before
+    var t00 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    var doneTodayRoutine = !asNext && !!(task.repeat && !task.completed && task.lastDoneAt && new Date(task.lastDoneAt).getTime() >= t00);
+    var li = document.createElement('li'); li.className = 'srow' + (task.completed || doneTodayRoutine ? ' done' : '') + (task.missed ? ' late' : '');
+    li.dataset.id = task.id; li.dataset.key = task.id + (asNext ? ':next' : '');
+    if (lastResult.changedId === task.id) li.classList.add('flash');
+    if (lastResult.highlightIds.indexOf(task.id) >= 0) li.classList.add('highlight');
+    var line = document.createElement('div'); line.className = 'sline';
+    var cb = document.createElement('input'); cb.type = 'checkbox'; cb.className = 'scheck'; cb.checked = !!task.completed || doneTodayRoutine;
+    cb.setAttribute('aria-label', (task.completed ? 'Mark not done: ' : 'Mark done: ') + task.title);
+    // status from the time: done on time (✓ green) · done 15+ min late (✓ orange) · 15+ min past and not done (Late)
+    // · the day has passed and not done (✕ Missed)
+    var GRACE = 15 * 60e3, dueD = task.due ? new Date(task.due) : null;
+    // a time range (10 AM – 7 PM) is late only after its end
+    var endD = dueD && task.dueEnd && task.dueHasTime ? new Date(dueD.getTime() + (((new Date(task.dueEnd).getHours() * 60 + new Date(task.dueEnd).getMinutes()) - (dueD.getHours() * 60 + dueD.getMinutes()) + 1440) % 1440) * 60e3) : dueD;
+    var day0 = function (d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+    var doneLate = !!(task.completed && dueD && task.completedAt &&
+      (task.dueHasTime ? new Date(task.completedAt) - endD > GRACE : day0(new Date(task.completedAt)) > day0(dueD)));
+    var missedNow = !task.completed && (task.missed || !!(dueD && !task.repeat && day0(dueD) < day0(now)));
+    var lateNow = !task.completed && !missedNow && !!(dueD && task.dueHasTime && now - endD > GRACE);
+    var passed = (missedNow || lateNow) && !doneTodayRoutine && !asNext;
+    if (asNext) {                                  // the next one of a routine already done today: shown, not tickable yet
+      cb.disabled = true; li.classList.add('is-next');
+      cb.title = 'The next one: it can be ticked on its day';
+    }
+    if (missedNow) li.classList.add('is-missed'); else if (lateNow) li.classList.add('is-late');
+    if (doneLate) li.classList.add('done-late');
+    // too early: it can be ticked from its time (a date-only task from its day; no date: any time)
+    var startAt = dueD ? (task.dueHasTime ? dueD : new Date(day0(dueD))) : null;
+    var tooEarly = !task.completed && !doneTodayRoutine && !asNext && startAt && now < startAt;
+    cb.addEventListener('click', function (e) {
+      if (tooEarly) {
+        e.preventDefault();
+        var when0 = simpleWhen(task, new Date());
+        showReply('Not yet: "' + task.title + '" is ' + (when0 ? when0.replace(/^(Today|Tomorrow)/, function (m) { return m.toLowerCase(); }).replace(' · ', ' at ').split(' · ')[0] : 'later') + '. You can tick it off from then.', 'error');
+        li.classList.remove('nope'); void li.offsetWidth; li.classList.add('nope');
+        return;
+      }
+      if (!passed) return;                                   // due now: a plain tick
+      e.preventDefault();
+      statusMenu(cb, task, missedNow);
+    });
+    if (tooEarly) cb.title = 'Not yet: it can be ticked from ' + (task.dueHasTime ? 'its time' : 'its day');
+    cb.addEventListener('change', function () {
+      if (doneTodayRoutine) { runManual({ type: 'undoToday', id: task.id }); return; }   // ticked again: not done today after all
+      if (tooEarly) { cb.checked = false; return; }
+      if (!passed) runManual({ type: 'toggle', id: task.id });
+    });
+    var body = document.createElement('div'); body.className = 'sbody';
+    // the name and its time together: one line, one click (opens Edit, where everything can change)
+    var main = document.createElement('div'); main.className = 'smain'; main.tabIndex = 0; main.setAttribute('role', 'button');
+    main.title = 'Edit';
+    main.addEventListener('click', function () { openEdit(task.id); });
+    main.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); openEdit(task.id); } });
+    var name = document.createElement('span'); name.className = 'sname'; name.textContent = task.title;
+    main.appendChild(name);
+    body.appendChild(main);
+    var st = task.completed ? (doneLate ? ['Done late', 'st-late'] : null) : missedNow ? ['Missed', 'st-missed'] : lateNow ? ['Late', 'st-due'] : null;
+    if (st) { var sw = document.createElement('span'); sw.className = 'sstatus ' + st[1]; sw.textContent = st[0]; body.appendChild(sw); }
+    if (task.description) { var note = document.createElement('span'); note.className = 'snote'; note.textContent = task.description; body.appendChild(note); }
+    var meta = document.createElement('div'); meta.className = 'smeta';
+    var w = simpleWhen(task, now);
+    var when = document.createElement('span'); when.className = 'swhen' + (w ? '' : ' none');
+    when.textContent = w || 'Set date';
+    main.setAttribute('aria-label', 'Edit ' + task.title + (w ? ', ' + w : ''));
+    if (!task.completed && full.querySelector('.badge.overdue')) when.classList.add('overdue');
+    var grp = store.groupOf(task, now);
+    when.classList.add('g-' + grp);
+    when.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>';
+    var wt = document.createElement('span'); wt.textContent = w || 'Set date'; when.appendChild(wt);
+    if (!w) when.classList.add('none');
+    if (doneTodayRoutine) {
+      when.textContent = 'Done today'; when.classList.add('routine-next');
+      var off = full.querySelector('.badge.goal');
+      if (off && /holiday/i.test(off.textContent)) { var ht = document.createElement('span'); ht.className = 'stag goal hol-next'; ht.textContent = off.textContent; main.appendChild(when); main.appendChild(ht); }
+    }
+    if (w) main.appendChild(when);
+    var holTag = main.querySelector('.hol-next'); if (holTag) main.appendChild(holTag);   // "Done today" first, then "Holiday tomorrow"
+    if (task.repeat) { var rp = document.createElement('span'); rp.className = 'srepeat'; rp.title = 'Repeats'; rp.textContent = '↻'; meta.appendChild(rp); }
+    Array.prototype.forEach.call(full.querySelectorAll('.badge'), function (bd) {
+      if (/\b(?:today|repeat|overdue)\b/.test(bd.className) || /late|missed/i.test(bd.textContent)) return;   // the section, ↻ and the status word already say these
+      if (asNext && /holiday/i.test(bd.textContent)) return;           // shown with "Done today" instead
+      var tag = document.createElement('span'); tag.className = 'stag ' + bd.className.replace('badge', '').trim(); tag.textContent = bd.textContent;
+      meta.appendChild(tag);
+    });
+    var md = (task.missedDates || []).length;
+    if (md && !task.completed) { var mt = document.createElement('span'); mt.className = 'stag overdue'; mt.textContent = md + (md === 1 ? ' missed day' : ' missed days'); meta.appendChild(mt); }
+    if (meta.childNodes.length) body.appendChild(meta);
+    var more = document.createElement('button'); more.type = 'button'; more.className = 'smore';
+    var rowKey = task.id + (asNext ? ':next' : '');                      // the same task twice (done today + next): each row on its own
+    var isOpen = expanded.indexOf(rowKey) >= 0;
+    // "More": the full details on the row (When, Next, Days off, Breaks, Holidays, tags, missed days, created)
+    more.textContent = isOpen ? 'Less' : 'More…'; more.title = isOpen ? 'Hide details' : 'Show details';
+    more.setAttribute('aria-expanded', String(isOpen)); more.setAttribute('aria-label', (isOpen ? 'Hide details of ' : 'Show details of ') + task.title);
+    more.addEventListener('click', function () {
+      var k = expanded.indexOf(rowKey);
+      if (k >= 0) expanded.splice(k, 1); else expanded = [rowKey];
+      render();
+    });
+    var x = document.createElement('button'); x.type = 'button'; x.className = 'sdel';
+    x.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
+    x.setAttribute('aria-label', 'Delete ' + task.title); x.title = 'Delete';
+    x.addEventListener('click', function () { runManual({ type: 'delete', id: task.id }); });
+    // More and delete together in one small pill on the card
+    var acts = document.createElement('div'); acts.className = 'sactions';
+    acts.appendChild(more); acts.appendChild(x);
+    line.appendChild(cb); line.appendChild(body); line.appendChild(acts);
+    li.appendChild(line);
+    // a click anywhere on the card opens Edit (the circle, More…, delete and the open details keep their own job)
+    li.addEventListener('click', function (e) {
+      if (e.target.closest('.scheck, .smore, .sdel, .sdetails, .extend, .status-menu')) return;
+      if (e.target.closest('.smain')) return;              // (the name already opens Edit)
+      openEdit(task.id);
+    });
+    var ext = full.querySelector('.extend');
+    if (ext) li.appendChild(ext);
+    if (isOpen) {
+      var det = full.querySelector('.details');
+      if (det) {
+        det.hidden = false; det.className = 'sdetails';
+        // the tags (Holiday today, Goal, Completed late…) sit at the top of the details
+        var tags = full.querySelectorAll('.badge');
+        if (tags.length) {
+          var tg = document.createElement('div'); tg.className = 'stags';
+          Array.prototype.forEach.call(tags, function (bd) { var t = document.createElement('span'); t.className = 'stag ' + bd.className.replace('badge', '').trim(); t.textContent = bd.textContent; tg.appendChild(t); });
+          det.insertBefore(tg, det.firstChild);
+        }
+        li.appendChild(det);
+      }
+    }
+    return li;
+  }
+  /** The little menu on a task whose time has passed: Done, Missed, or more time. */
+  function statusMenu(anchor, task, isMissed) {
+    if (isMissed === undefined) isMissed = task.missed;
+    closeStatusMenu();
+    var m = document.createElement('div'); m.className = 'status-menu'; m.setAttribute('role', 'menu');
+    // time passed: Done or Missed. Only a missed task gets more time.
+    var items = isMissed
+      ? [['done', '✓', 'Done (late)'], ['sep'], ['ext1', '+1', '1 more day'], ['ext2', '+2', '2 more days'], ['ext7', '+7', '1 more week']]
+      : [['done', '✓', 'Done'], ['miss', '✕', 'Missed']];
+    var head = document.createElement('p'); head.className = 'sm-head'; head.textContent = isMissed ? 'Missed: finish it or take more time?' : 'Time is up: did you do it?';
+    m.appendChild(head);
+    items.forEach(function (it) {
+      if (!it) return;
+      if (it[0] === 'sep') { var hr = document.createElement('p'); hr.className = 'sm-sub'; hr.textContent = 'Give more time'; m.appendChild(hr); return; }
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'sm-item sm-' + it[0]; b.setAttribute('role', 'menuitem');
+      b.innerHTML = '<span class="sm-ic"></span><span></span>'; b.firstChild.textContent = it[1]; b.lastChild.textContent = it[2];
+      b.addEventListener('click', function () {
+        closeStatusMenu();
+        if (it[0] === 'done') runManual({ type: 'done', id: task.id });
+        else if (it[0] === 'miss') runManual({ type: 'miss', id: task.id });
+        else runManual({ type: 'extend', id: task.id, days: it[0] === 'ext7' ? 7 : it[0] === 'ext2' ? 2 : 1 });
+      });
+      m.appendChild(b);
+    });
+    document.body.appendChild(m);
+    var r = anchor.getBoundingClientRect();
+    m.style.left = Math.min(window.innerWidth - m.offsetWidth - 8, Math.max(8, r.left - 6)) + 'px';
+    var top = r.bottom + 6;
+    if (top + m.offsetHeight > window.innerHeight - 8) top = Math.max(8, r.top - m.offsetHeight - 6);
+    m.style.top = top + 'px';
+    var first = m.querySelector('button'); if (first) first.focus();
+    m.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeStatusMenu(); anchor.focus(); } });
+  }
+  function closeStatusMenu() { var old = document.querySelector('.status-menu'); if (old) old.remove(); }
+  document.addEventListener('mousedown', function (e) { if (!e.target.closest('.status-menu') && !e.target.closest('.scheck')) closeStatusMenu(); }, true);
+
+  function renderSimple() {
+    var list = document.getElementById('simple-list');
+    if (!list || document.querySelector('#simple-list input.rename, #done-simple input.rename')) return;   // editing a name: wait
+    var now = new Date(), view = assistant.getView();
+    var ordered = store.ordered(now), numberOf = {};
+    ordered.forEach(function (t, i) { numberOf[t.id] = i + 1; });
+    var all = ordered.filter(function (t) { return !t.draft; });
+    var visible = view.resultIds ? all.filter(function (t) { return view.resultIds.indexOf(t.id) >= 0; }) : all;
+    var t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    var routineDone = function (t) { return t.repeat && !t.completed && t.lastDoneAt && new Date(t.lastDoneAt).getTime() >= t0; };
+    var open = visible.filter(function (t) { return !t.completed && !routineDone(t); }), done = visible.filter(function (t) { return t.completed; });
+    var doneToday = done.filter(function (t) { return t.completedAt && new Date(t.completedAt).getTime() >= t0; });
+    var doneOlder = done.filter(function (t) { return doneToday.indexOf(t) < 0; });
+    function sectionOfDone(t) {
+      if (!t.due) return 'someday';
+      var d = new Date(t.due), k = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      return k <= t0 ? 'today' : k === t0 + 864e5 ? 'tomorrow' : 'upcoming';
+    }
+    // sections: Past due, Overdue, Today, Tomorrow, Upcoming, Goals, Someday (each with + to add there)
+    var groups = {};
+    open.forEach(function (t) { var g = store.groupOf(t, now); if (g === 'done') g = 'today'; (groups[g] = groups[g] || []).push(t); });
+    var doneIn = {};
+    doneToday.forEach(function (t) { var g = sectionOfDone(t); (doneIn[g] = doneIn[g] || []).push(t); });
+    visible.filter(routineDone).forEach(function (t) { (doneIn.today = doneIn.today || []).push(t); });   // today's routine, done
+    var nextOf = {};
+    visible.filter(routineDone).forEach(function (t) {                       // …and its next one where it belongs (Mon, Dec 7 → Upcoming)
+      var nr = nextRun(t), k = new Date(nr.getFullYear(), nr.getMonth(), nr.getDate()).getTime();
+      var g = k === t0 ? 'today' : k === t0 + 864e5 ? 'tomorrow' : 'upcoming';
+      (groups[g] = groups[g] || []).push(t); nextOf[t.id] = true;
+    });
+    list.innerHTML = '';
+    SECTION_ORDER.forEach(function (g) {
+      var items = groups[g], finished = doneIn[g] || [];
+      if (!items && !finished.length) return;                           // only sections that have tasks; nearest first
+      // each section is a column on a wide screen: heading + its rows
+      var box = document.createElement('li'); box.className = 'sgroup g-' + g;
+      var head = document.createElement('div'); head.className = 'ssec s-' + g;
+      var h = document.createElement('h2'); h.textContent = SECTION_NAMES[g];
+      if (g === 'today' || g === 'tomorrow') {
+        var dd = new Date(now); if (g === 'tomorrow') dd.setDate(dd.getDate() + 1);
+        var sub = document.createElement('span'); sub.className = 'ssec-date';
+        sub.textContent = dd.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+        h.appendChild(sub);
+      }
+      var n = document.createElement('span'); n.className = 'ssec-n'; n.textContent = items ? items.length : 0;
+      head.appendChild(h); head.appendChild(n);
+      if (g !== 'late' && g !== 'missed') {
+        var plus = document.createElement('button'); plus.type = 'button'; plus.className = 'sec-add'; plus.textContent = '+';
+        plus.title = 'Add to ' + SECTION_NAMES[g]; plus.setAttribute('aria-label', 'Add a task to ' + SECTION_NAMES[g]);
+        plus.addEventListener('click', function () { addInSection(g); });
+        head.appendChild(plus);
+      }
+      box.appendChild(head);
+      var rows = document.createElement('ul'); rows.className = 'sgroup-rows';
+      (items || []).forEach(function (t) { rows.appendChild(simpleRow(t, numberOf[t.id], now, !!nextOf[t.id])); });
+      finished.forEach(function (t) { rows.appendChild(simpleRow(t, numberOf[t.id], now)); });
+      if (!items && !finished.length) { var none = document.createElement('li'); none.className = 'snone'; none.textContent = 'Nothing yet'; rows.appendChild(none); }
+      box.appendChild(rows);
+      list.appendChild(box);
+    });
+    // completed: hidden until asked
+    var dl = document.getElementById('done-simple'), sd = document.getElementById('show-done');
+    dl.innerHTML = '';
+    var openDone = showDone || view.filter === 'completed';
+    doneOlder.forEach(function (t) { dl.appendChild(simpleRow(t, numberOf[t.id], now)); });
+    sd.hidden = !doneOlder.length;
+    sd.textContent = (openDone ? 'Hide completed' : 'Show completed') + ' (' + doneOlder.length + ')';
+    dl.hidden = !openDone || !doneOlder.length;
+    var left = all.filter(function (t) { return !t.completed; }).length;
+    var cnt = document.getElementById('simple-count'); if (cnt) cnt.textContent = left;
+    var dueToday = (groups.today || []).length, late = (groups.late || []).length + (groups.missed || []).length;
+    var sum = document.getElementById('simple-sum');
+    var todayTxt = now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+    if (sum) sum.textContent = todayTxt + ' · ' + (!all.length ? 'nothing yet' : left + ' to do' + (dueToday ? ' · ' + dueToday + ' today' : '') + (late ? ' · ' + late + ' overdue' : '') + (done.length ? ' · ' + done.length + ' done' : ''));
+    var empty = document.getElementById('simple-empty');
+    empty.hidden = visible.length > 0;
+    empty.innerHTML = view.resultIds ? 'Nothing matches.' : 'No tasks yet. Type or say one, or <button type="button" class="empty-add" id="empty-add">add a task</button> with date and time.';
+    var ea = document.getElementById('empty-add'); if (ea) ea.onclick = function () { openAdd(); };
+  }
+  /** "+" next to a section: the Add Task form with that day already chosen. */
+  function addInSection(g) {
+    openAdd();
+    if (g === 'today' || g === 'tomorrow') W.mode = g;
+    else if (g === 'upcoming') { W.mode = 'dates'; W.dates = []; W.howLong = 'once'; W.view = new Date(); }
+    whenDraw(); renderExtras();
+  }
+
+  function render() { if (assistant.repairRoutines) assistant.repairRoutines(); renderBoard(); renderSimple(); }
+  function renderBoard() {
     // renaming a task right now: don't redraw under the cursor (the list refreshes every 30 seconds)
     if (document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('rename')) return;
     var now = new Date();

@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=37">
 </head>
 <body>
   <header class="topbar">
@@ -70,20 +70,107 @@
   <div id="banner" class="banner" hidden role="alert"></div>
   <div id="voice-note" class="banner" hidden></div>
 
+  <!-- Simple list: add (type or speak), check, edit in place, delete -->
+  <main class="simple-wrap">
+    <section class="simple-card" aria-labelledby="simple-title">
+      <div class="simple-head">
+        <div class="title-wrap"><h1 id="simple-title" class="simple-title">All Tasks</h1><p class="simple-sum" id="simple-sum"></p></div>
+        <div class="simple-tools">
+          <button type="button" id="undo-btn" class="type-undo" title="Undo the last change">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+            <span class="sr-only">Undo</span>
+          </button>
+          <button type="button" id="add-btn" class="add-btn">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add Task</span>
+        </button>
+        </div>
+      </div>
+      <div id="search-banner" class="search-banner" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+        <span id="search-text"></span>
+        <button type="button" id="search-clear" class="search-clear" aria-label="Clear search" title="Show everything">✕</button>
+      </div>
+      <div class="tabs" role="tablist" aria-label="Task sections">
+        <button type="button" class="tab" role="tab" id="tab-todo" data-tab="todo" aria-selected="true" aria-controls="pending-col"><span data-i18n="pending">Active</span> <span id="pending-count" class="count">0</span></button>
+        <button type="button" class="tab" role="tab" id="tab-missed" data-tab="missed" aria-selected="false" aria-controls="missed-col"><span data-i18n="missed">Overdue</span> <span id="missed-count" class="count">0</span></button>
+        <button type="button" class="tab" role="tab" id="tab-done" data-tab="done" aria-selected="false" aria-controls="done-col"><span data-i18n="completed">Completed</span> <span id="done-count" class="count">0</span></button>
+      </div>
+      <ul id="simple-list" class="simple-list" aria-label="Tasks"></ul>
+      <button type="button" id="show-done" class="show-done" hidden>Show completed</button>
+      <ul id="done-simple" class="simple-list done-list" aria-label="Completed" hidden></ul>
+      <p id="simple-empty" class="simple-empty" hidden>Nothing here yet. Type a task above, or press <kbd>Space</kbd> and say it.</p>
+      <div class="simple-bottom">
+        <div class="progress" id="today-progress" hidden>
+          <div class="progress-bar"><span id="today-bar"></span></div>
+          <span id="today-text" class="progress-text"></span>
+        </div>
+        <div class="stats">
+          <div class="stat"><span id="stat-pending" class="stat-num">0</span><span class="stat-label" data-i18n="pending">Active</span></div>
+          <div class="stat"><span id="stat-today" class="stat-num">0</span><span class="stat-label" data-i18n="dueToday">Due today</span></div>
+          <div class="stat"><span id="stat-overdue" class="stat-num">0</span><span class="stat-label" data-i18n="overdue">Past due</span></div>
+          <div class="stat"><span id="stat-missed" class="stat-num">0</span><span class="stat-label" data-i18n="missed">Overdue</span></div>
+          <div class="stat"><span id="stat-done" class="stat-num">0</span><span class="stat-label" data-i18n="completed">Completed</span></div>
+        </div>
+      </div>
+      <div class="sbottom" id="sbottom">
+        <div class="assist-head">
+          <span class="assist-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg>Assistant</span>
+          <button type="button" id="assist-close" class="assist-close" aria-label="Close the assistant" title="Close">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+        <div class="sassist" id="sassist" hidden>
+        <span class="sassist-avatar" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg></span>
+        <div class="sassist-body">
+          <p class="sassist-you" id="sassist-you"></p>
+          <p id="simple-reply" class="simple-reply" aria-live="polite"></p>
+          <button type="button" class="sassist-more" id="sassist-more" aria-expanded="false">Conversation</button>
+          <ol class="sassist-log" id="sassist-log" hidden></ol>
+        </div>
+      </div>
+        <details class="examples">
+            <summary data-i18n="thingsToSay">Things you can say</summary>
+            <ul id="examples"></ul>
+          </details>
+        <form id="type-form" class="composer" autocomplete="off">
+          <div class="cmd-field">
+            <label for="type-box" class="sr-only">Speak or type a task or command</label>
+            <input id="type-box" type="text" placeholder="Add a to-do…" enterkeyhint="send" role="combobox" aria-autocomplete="list" aria-controls="type-suggest" aria-expanded="false">
+            <canvas id="wave" class="wave" width="240" height="56" aria-hidden="true"></canvas>
+            <ul id="type-suggest" class="type-suggest" role="listbox" aria-label="Suggestions" hidden></ul>
+          </div>
+          <button id="mic" class="mic" type="button" aria-pressed="false" aria-label="Start listening" title="Speak (Space)">
+            <span class="mic-ring" aria-hidden="true"></span>
+            <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path class="fill" d="M12 3a3.2 3.2 0 0 0-3.2 3.2v5.6a3.2 3.2 0 0 0 6.4 0V6.2A3.2 3.2 0 0 0 12 3Z"/>
+              <path d="M6 11.5a6 6 0 0 0 12 0M12 17.5V21M8.5 21h7"/>
+            </svg>
+            <svg class="stop-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+          </button>
+          <span class="add-when" id="add-when">
+            <input id="add-date" type="date" aria-label="Date" placeholder="Date">
+            <input id="add-time" type="time" aria-label="Time" placeholder="Time">
+            <button type="button" id="add-more" class="add-more" title="All options (repeat, reminder…)" aria-label="All options">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+            </button>
+          </span>
+          <button type="button" id="new-task" class="new-task" aria-label="New task" title="New task (with date, time, repeat…)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <button type="submit" class="type-send" aria-label="Send" title="Send (Enter)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+          </button>
+        </form>
+      </div>
+    </section>
+  </main>
+
   <main class="layout">
     <!-- Assistant: a chat. The conversation fills the panel; speak or type in the box at the bottom -->
     <section class="panel assistant chat" aria-labelledby="assistant-heading">
       <div class="chat-head">
         <h2 id="assistant-heading" class="chat-title" data-i18n="assistant">Assistant</h2>
         <div class="chat-head-tools">
-          <details class="examples">
-            <summary data-i18n="thingsToSay">Things you can say</summary>
-            <ul id="examples"></ul>
-          </details>
-          <button type="button" id="undo-btn" class="type-undo" title="Undo the last change">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
-            <span>Undo</span>
-          </button>
         </div>
       </div>
 
@@ -111,25 +198,6 @@
       </div>
 
       <div class="chat-compose">
-        <form id="type-form" class="composer" autocomplete="off">
-          <div class="cmd-field">
-            <label for="type-box" class="sr-only">Speak or type a task or command</label>
-            <input id="type-box" type="text" placeholder="Speak or type a task…" enterkeyhint="send" role="combobox" aria-autocomplete="list" aria-controls="type-suggest" aria-expanded="false">
-            <canvas id="wave" class="wave" width="240" height="56" aria-hidden="true"></canvas>
-            <ul id="type-suggest" class="type-suggest" role="listbox" aria-label="Suggestions" hidden></ul>
-          </div>
-          <button id="mic" class="mic" type="button" aria-pressed="false" aria-label="Start listening" title="Speak (Space)">
-            <span class="mic-ring" aria-hidden="true"></span>
-            <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path class="fill" d="M12 3a3.2 3.2 0 0 0-3.2 3.2v5.6a3.2 3.2 0 0 0 6.4 0V6.2A3.2 3.2 0 0 0 12 3Z"/>
-              <path d="M6 11.5a6 6 0 0 0 12 0M12 17.5V21M8.5 21h7"/>
-            </svg>
-            <svg class="stop-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
-          </button>
-          <button type="submit" class="type-send" aria-label="Send" title="Send (Enter)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
-          </button>
-        </form>
         <p class="keys" data-i18n-html="keys"><kbd>Space</kbd> to talk · <b>hold</b> it in a noisy room</p>
       </div>
     </section>
@@ -142,36 +210,12 @@
             <h2 id="board-heading" class="board-h" data-i18n="myTasks">My tasks</h2>
             <p id="board-date" class="board-date"></p>
           </div>
-          <button type="button" id="add-btn" class="add-btn">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add task</span>
-        </button>
 
-        </div>
-        <div class="progress" id="today-progress" hidden>
-          <div class="progress-bar"><span id="today-bar"></span></div>
-          <span id="today-text" class="progress-text"></span>
-        </div>
-        <div class="stats">
-          <div class="stat"><span id="stat-pending" class="stat-num">0</span><span class="stat-label" data-i18n="pending">Active</span></div>
-          <div class="stat"><span id="stat-today" class="stat-num">0</span><span class="stat-label" data-i18n="dueToday">Due today</span></div>
-          <div class="stat"><span id="stat-overdue" class="stat-num">0</span><span class="stat-label" data-i18n="overdue">Past due</span></div>
-          <div class="stat"><span id="stat-missed" class="stat-num">0</span><span class="stat-label" data-i18n="missed">Overdue</span></div>
-          <div class="stat"><span id="stat-done" class="stat-num">0</span><span class="stat-label" data-i18n="completed">Completed</span></div>
         </div>
       </div>
 
-      <div id="search-banner" class="search-banner" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
-        <span id="search-text"></span>
-        <button type="button" id="search-clear" class="search-clear" aria-label="Clear search" title="Show everything">✕</button>
-      </div>
 
       <div class="board-bar">
-      <div class="tabs" role="tablist" aria-label="Task sections">
-        <button type="button" class="tab" role="tab" id="tab-todo" data-tab="todo" aria-selected="true" aria-controls="pending-col"><span data-i18n="pending">Active</span> <span id="pending-count" class="count">0</span></button>
-        <button type="button" class="tab" role="tab" id="tab-missed" data-tab="missed" aria-selected="false" aria-controls="missed-col"><span data-i18n="missed">Overdue</span> <span id="missed-count" class="count">0</span></button>
-        <button type="button" class="tab" role="tab" id="tab-done" data-tab="done" aria-selected="false" aria-controls="done-col"><span data-i18n="completed">Completed</span> <span id="done-count" class="count">0</span></button>
-      </div>
       </div>
       <div class="columns single">
         <div class="column" id="pending-col" role="tabpanel" aria-labelledby="tab-todo">
@@ -194,6 +238,21 @@
       </div>
     </section>
   </main>
+
+  <!-- the assistant: a chat button in the corner -->
+  <button type="button" id="assist-toggle" class="assist-toggle bubble-btn" aria-expanded="false" aria-controls="sbottom" aria-label="Assistant" title="Assistant: type or speak to add, find and plan tasks">
+    <svg class="i-bubbles" viewBox="0 0 160 100" aria-hidden="true">
+      <defs>
+        <linearGradient id="bubbleFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent-2)"/><stop offset="1" stop-color="var(--accent)"/></linearGradient>
+        <linearGradient id="bubbleShine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+      </defs>
+      <path class="front" fill="url(#bubbleFill)" d="M80 4C120 4 154 22 154 44S120 84 80 84c-8 0-15-.8-22-2.2L24 96l10-21C16 67 6 56 6 44 6 22 40 4 80 4z"/>
+      <ellipse class="shine" cx="80" cy="22" rx="56" ry="13" fill="url(#bubbleShine)"/>
+    </svg>
+    <span class="bubble-text">Assistant</span>
+    <svg class="i-close" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    <i class="assist-dot" aria-hidden="true"></i>
+  </button>
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
 
@@ -249,6 +308,7 @@
               <button type="button" class="btn ghost" id="sm-change">Change Date</button>
             </div>
           </div>
+          <button type="button" class="add-end" id="add-end" hidden>+ Add an end (optional)</button>
           <div class="repeat-until" id="repeat-until-row" hidden>
             <label class="ru-label" for="repeat-until">For</label>
             <select id="repeat-until" aria-label="For how long">
@@ -348,14 +408,15 @@
     </form>
   </dialog>
 
-  <script src="js/indic.js"></script>
-  <script src="js/nlu.js"></script>
-  <script src="js/matcher.js"></script>
-  <script src="js/i18n.js"></script>
-  <script src="js/store.js"></script>
-  <script src="js/assistant.js"></script>
-  <script src="js/pickers.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/clock.js?v=34"></script>
+  <script src="js/indic.js?v=34"></script>
+  <script src="js/nlu.js?v=34"></script>
+  <script src="js/matcher.js?v=34"></script>
+  <script src="js/i18n.js?v=34"></script>
+  <script src="js/store.js?v=34"></script>
+  <script src="js/assistant.js?v=34"></script>
+  <script src="js/pickers.js?v=34"></script>
+  <script src="js/app.js?v=34"></script>
 
 </body>
 </html>

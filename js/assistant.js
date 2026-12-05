@@ -1337,6 +1337,43 @@
 
     function dayKey(d) { d = new Date(d); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
     function isoKey(d) { d = new Date(d); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+    /** The first real day of a routine from `from` on (its pattern, days off and holidays), at its time. */
+    function firstRun(task, from) {
+      var d = nlu.startOfDay(from), st = new Date(task.due);
+      for (var i = 0; i < 400; i++) {
+        if (onPattern(task, d) && !isSkipped(task, d)) { var r = new Date(d); r.setHours(st.getHours(), st.getMinutes(), 0, 0); return r; }
+        d.setDate(d.getDate() + 1);
+      }
+      return null;
+    }
+    /** A routine whose next date drifted too far ahead (it was ticked several times) goes back to its real next day:
+     *  today (or the next day after today when today's is done), skipping days off and holidays. */
+    function repairRoutines() {
+      var t0 = nlu.startOfDay(now()).getTime(), fixed = 0;
+      store.all().forEach(function (task) {
+        if (!task.repeat || task.completed || !task.due || task.repeat === 'dates') return;
+        var doneToday = task.lastDoneAt && nlu.startOfDay(new Date(task.lastDoneAt)).getTime() === t0;
+        var from = new Date(t0); if (doneToday) from.setDate(from.getDate() + 1);
+        if (task.createdAt && nlu.startOfDay(new Date(task.createdAt)) > from) return;
+        var want = firstRun(task, from);
+        // never before the routine was made: one already over when it was added doesn't count
+        var created = task.createdAt ? new Date(task.createdAt) : null, len = 0;
+        if (task.dueEnd) {   // length from the clock times only (start 10 AM, end 7 PM = 9 hours)
+          var ds = new Date(task.due), de = new Date(task.dueEnd);
+          len = ((de.getHours() * 60 + de.getMinutes()) - (ds.getHours() * 60 + ds.getMinutes()) + 1440) % 1440 * 60e3;
+        }
+        var endOf = function (d) { if (!task.dueHasTime) { var e = nlu.startOfDay(d); e.setDate(e.getDate() + 1); return e; } return new Date(d.getTime() + len); };
+        var guard = 0;
+        while (want && created && endOf(want) <= created && ++guard < 400) { var nx = nlu.startOfDay(want); nx.setDate(nx.getDate() + 1); want = firstRun(task, nx); }
+        if (!want || nlu.startOfDay(new Date(task.due)) <= nlu.startOfDay(want)) return;   // not ahead: fine
+        var patch = { due: want.toISOString() };
+        if (task.dueEnd) patch.dueEnd = shiftEnd(task, patch.due);
+        store.update(task.id, patch, now());
+        fixed++;
+      });
+      return fixed;
+    }
+
     function isSkipped(task, d) {
       d = new Date(d);
       if ((task.skipDates || []).indexOf(dayKey(d)) >= 0) return true;                       // one-time holidays
@@ -1662,6 +1699,22 @@
       }
       state.pending = { type: 'extend', taskId: task.id };   // "Want a few extra days?"
       return reply(M('missedOnce', { title: task.title }) + ' ' + M('askExtra'), { kind: 'confirm', changedId: task.id });
+    }
+
+    /** A routine ticked today, ticked again: not done today after all (today's one comes back). */
+    function undoToday(task) {
+      state.lastTaskId = task.id;
+      if (!task.repeat || !task.lastDoneAt || nlu.startOfDay(new Date(task.lastDoneAt)).getTime() !== nlu.startOfDay(now()).getTime()) return reply(M('already', { title: task.title, done: false }));
+      var patch = { lastDoneAt: null };
+      if (onPattern(task, now()) && !isSkipped(task, now()) && task.due && nlu.startOfDay(new Date(task.due)) > nlu.startOfDay(now())) {
+        var st = new Date(task.due), d = new Date(now());
+        d.setHours(st.getHours(), st.getMinutes(), 0, 0);
+        patch.due = d.toISOString();
+        if (task.dueEnd) patch.dueEnd = shiftEnd(task, patch.due);
+      }
+      store.update(task.id, patch, now());
+      resetView();
+      return reply(M('reopened', { title: task.title }), { kind: 'success', changedId: task.id });
     }
 
     function doComplete(task, done) {
@@ -2852,6 +2905,9 @@
         }
       } else if (!task) res = reply(M('gone'));
       else if (a.type === 'toggle') res = doComplete(task, !task.completed);
+      else if (a.type === 'done') res = doComplete(task, true);
+      else if (a.type === 'undoToday') res = undoToday(task);
+      else if (a.type === 'miss') { res = doMiss(task); if (state.pending && state.pending.type === 'extend') state.pending = null; res.kind = 'success'; res.say = res.say.replace(/\s*(?:Want|Do you want|Should I give)[^?]*\?\s*$/, ''); }
       else if (a.type === 'delete') { res = deleteNow(task); res.undoable = true; }
       else if (a.type === 'edit') res = editTask(task, a.patch || {});
       else if (a.type === 'extend') res = doExtend(task, a.days || 2);
@@ -3122,6 +3178,7 @@
       upcomingOff: function (task, count) { return upcomingOff(task, count || 1, 31); },
       /** when a task (or a break) happens on a day, holidays skipped; null if not that day */
       occurrenceOn: function (task, day) { return occurrenceOn(task, day); },
+      repairRoutines: repairRoutines,
       checkDue: checkDue,
       /** reminder settings, for the header bell */
       prefs: function () { return Object.assign({}, prefs); },

@@ -296,7 +296,7 @@
       },
       askBreakTime: function (p) { return 'Sure! When should the ' + p.title.toLowerCase() + ' be? The middle of ' + q(p.work) + ' is ' + p.suggest + '. Say ok, or another time like 1 to 1:30.'; },
       breaksLater: function (p) { return 'Sure, no breaks for now. You can add one any time, like "add lunch break to ' + p.title.toLowerCase() + ' at 1".'; },
-      nextOccurrence: function (p) { return ['Nice work! The next one is ' + p.when + '.', 'Great job! See you again ' + p.when + '.']; },
+      nextOccurrence: function (p) { return ['Done for today! Next: ' + p.when + '.', 'Nice work, done for today. Next: ' + p.when + '.']; },
       seriesDone: function (p) { return 'Well done! That was the last ' + q(p.title) + '.'; },
       rescheduleAsk: function () { return 'Sorry, when should I set it for?'; },
       scheduled: function (p) { return ['Got it, ' + p.when + '.', 'Perfect, ' + p.when + '.', 'Okay, ' + p.when + '.']; },

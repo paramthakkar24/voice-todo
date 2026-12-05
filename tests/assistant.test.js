@@ -369,7 +369,7 @@ test('SETUP: repeating tasks — any days, monthly dates, 2nd & 4th Saturday; do
   assert.equal(last, 'Done! "Gym" is on your list, every Monday and Thursday at 6 PM.');
   assert.deepEqual(get('Gym').repeatDays, [1, 4]);
   let r = say('mark gym done');
-  assert.equal(r.say, 'Nice work! The next one is Monday at 6 PM.');
+  assert.equal(r.say, 'Done for today! Next: Monday at 6 PM.');
 
   [first, last] = add('add yoga sundays at 7 am');
   assert.match(last, /every Sunday at 7 AM\.$/);
@@ -382,7 +382,7 @@ test('SETUP: repeating tasks — any days, monthly dates, 2nd & 4th Saturday; do
   [first, last] = add('add cleaning every 2nd and 4th saturday at 10 am');
   assert.equal(last, 'Done! "Cleaning" is on your list, every 2nd and 4th Saturday of the month at 10 AM.');
   r = say('mark cleaning done');
-  assert.equal(r.say, 'Nice work! The next one is December 26 at 10 AM.');
+  assert.equal(r.say, 'Done for today! Next: December 26 at 10 AM.');
   [first, last] = add('dusra aur chautha shanivar safai add karo');
   assert.match(last, /every 2nd and 4th Saturday/);
   r = say('add review');
@@ -433,7 +433,7 @@ test('SETUP: one detail at a time — time range, repeat, how long, note; breaks
   assert.equal(new Date(get('Job').dueEnd).getHours(), 19);
   assert.equal(get('Tea break').parentId, get('Job').id);
   r = say('mark job done');                        // a repeating range keeps its length
-  assert.equal(r.say, 'Nice work! The next one is tomorrow at 10 AM to 7 PM.');
+  assert.equal(r.say, 'Done for today! Next: tomorrow at 10 AM to 7 PM.');
 
   // long task (8 hours) gets breaks offered too; a short one just finishes
   say('add study 9 to 5 pm');
@@ -701,7 +701,7 @@ test('TIME CHECK: asks "did you do it?" when time is up; missed days counted on 
   assert.equal(say('did i pay the bill'), 'Not yet. "Pay bill" is still to do, before Monday.');
   now = new Date(2026, 11, 3, 18, 35);
   assert.equal(bot.checkDue().say, 'Time check: did you finish "Gym" (today at 6 PM)?');
-  assert.equal(say('yes'), 'Nice work! The next one is tomorrow at 6 PM.');
+  assert.equal(say('yes'), 'Done for today! Next: tomorrow at 6 PM.');
   assert.equal(say('did i go to gym'), 'Yes, you did "Gym" today. The next one is tomorrow at 6 PM.');
   now = new Date(2026, 11, 7, 18, 35);              // away for days: earlier days count as missed, latest is asked
   assert.match(bot.checkDue().say, /"Gym" \(today at 6 PM\)/);
@@ -790,7 +790,7 @@ test('DONE / NOT DONE said many ways; "mark tomorrow\'s tasks done"; "I added mi
   s = listSetup();
   assert.equal(s.say('I bought milk'), 'Nice work! "Buy milk" is done.');
   s = listSetup();
-  assert.equal(s.say('I went to the gym'), 'Nice work! The next one is tomorrow at 7 AM.');   // today's 7 AM counts
+  assert.equal(s.say('I went to the gym'), 'Done for today! Next: tomorrow at 7 AM.');   // today's 7 AM counts
   s = listSetup();
   assert.equal(s.say('check milk'), 'Nice work! "Buy milk" is done.');
   s = listSetup();
@@ -988,7 +988,7 @@ test('BY HAND: add / edit with repeat, own reminder time and alarm; rename; done
   r = bot.manual({ type: 'rename', id: w.id, title: 'evening walk' });
   assert.equal(r.say, 'Renamed to "Evening walk".');
   r = bot.manual({ type: 'toggle', id: w.id });
-  assert.match(r.say, /^Nice work!/);
+  assert.match(r.say, /^Done for today! Next:/);
   r = bot.manual({ type: 'edit', id: w.id, patch: { title: 'Evening walk', date: '2026-12-05', time: '19:00', end: '', repeat: 'none', remind: 'off', alarm: false, description: 'park' } });
   assert.equal(r.say, 'Saved "Evening walk", tomorrow at 7 PM.');
   assert.deepEqual([store.get(w.id).repeat, store.get(w.id).noRemind, store.get(w.id).description], [null, true, 'park']);
@@ -1078,4 +1078,20 @@ test('HOLIDAYS BY VOICE: a range, a list, "as holiday"; no reminder on those day
   assert.ok(!bot.occurrenceOn(w, new Date(2026, 11, 25)) && bot.occurrenceOn(w, new Date(2026, 11, 23)));
   now = new Date(2026, 11, 25, 9, 50);
   assert.match(bot.checkDue().say, /no "Work" today, it's your holiday/);
+});
+
+test('ROUTINE DATE REPAIR: a routine pushed too far ahead goes back to its real next day', () => {
+  const NOW2 = new Date(2026, 11, 5, 16, 0);   // Saturday
+  const { bot, store } = setup(undefined, { now: () => NOW2 });
+  bot.handle('add work every day 10 am to 7 pm');
+  bot.handle('sunday off for work');
+  const w = () => store.all().find((t) => t.title === 'Work');
+  store.update(w().id, { due: new Date(2026, 11, 18, 10).toISOString(), dueEnd: new Date(2026, 11, 18, 19).toISOString(), lastDoneAt: NOW2.toISOString() }, NOW2);
+  assert.equal(bot.repairRoutines(), 1);
+  assert.equal(new Date(w().due).toDateString(), 'Mon Dec 07 2026');              // done today, Sunday off: Monday
+  assert.equal(new Date(w().dueEnd).getHours(), 19);
+  store.update(w().id, { due: new Date(2026, 11, 18, 10).toISOString(), lastDoneAt: null }, NOW2);
+  bot.repairRoutines();
+  assert.equal(new Date(w().due).toDateString(), 'Sat Dec 05 2026');              // not done today: today
+  assert.equal(bot.repairRoutines(), 0);                                          // nothing more to fix
 });

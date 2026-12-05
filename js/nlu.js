@@ -1439,13 +1439,22 @@
     return best;
   }
   /** Fixes typing mistakes in command and day / time words; task names are left alone. */
+  // real words that look like a misspelt command: never "fix" them ("movie" is not "move")
+  var REAL_WORDS = ('movie movies mode model more mole mover moved love lover live lives give gives given gone date dates data dare dele delta '
+    + 'lift lifts shift shifts gift gifts list lists last mail mails meal meals game games team teams test tests cake bake book books cook cooks '
+    + 'read reads ride rides rent rents bill bills pill pills plant plants plane planes plans plate plates place places paint post posts host '
+    + 'hike hikes like likes line lines lane mine mind find kind wind wine time times tome dime done dine dinner diner door does dose doze '
+    + 'shop shops ship stop stops step steps show shows snow slow flow glow grow grows draw drew drop drops desk disk dusk task tasks talk walk '
+    + 'call calls cell tell sell well wall fall hall mall ball bell belt melt meet meets mate mates note notes vote votes rate move moves '
+    + 'make makes male sale tale take takes wake week weeks seek peek pack pick park mark marks work works word words world fork form forms '
+    + 'farm firm film films fill fills full pull push rush wash cash case cast fast feast east ease else edit edits exit exam exams').split(' ');
   function fixTypos(text) {
     var words = String(text || '').trim().split(/\s+/), out = [], commandSpot = true;
     for (var i = 0; i < words.length; i++) {
       var raw = words[i], m = raw.match(/^([^\p{L}\p{N}]*)([\p{L}\p{N}']+)([^\p{L}\p{N}]*)$/u);
       if (!m || /[^\x00-\x7F]/.test(m[2])) { out.push(raw); commandSpot = false; continue; }
       var w = m[2].toLowerCase(), fix = SHORT_FORMS[w] || null;
-      if (!fix && !/\d/.test(w) && w.length >= 4) fix = (commandSpot && closest(w, TYPO_COMMANDS)) || closest(w, TYPO_WORDS);
+      if (!fix && !/\d/.test(w) && w.length >= 4 && REAL_WORDS.indexOf(w) < 0) fix = (commandSpot && closest(w, TYPO_COMMANDS)) || closest(w, TYPO_WORDS);
       out.push(m[1] + (fix && fix !== w ? fix : m[2]) + m[3]);
       // a command can start after "please", "can you", "i want to"
       commandSpot = /^(?:please|pls|plz|can|could|you|i|want|to|need|kindly|just)$/i.test(w);
