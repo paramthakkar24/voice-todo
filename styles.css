@@ -2093,3 +2093,60 @@ body:not(.assist-open) .simple-card, body.assist-open .simple-card { max-width: 
 @media (min-width: 1500px) {
   body.assist-open .sbottom { left: calc(50vw + 386px) !important; right: auto !important; width: min(400px, calc(50vw - 410px)) !important; }
 }
+/* =========================================================
+   Phone fit: title on the left with Undo + Add Task on the same line;
+   the chat fits its messages and stays above the keyboard
+   ========================================================= */
+@media (max-width: 640px) {
+  .simple-wrap { padding-left: 14px !important; padding-right: 14px !important; }
+  .simple-head { grid-template-columns: minmax(0, 1fr) auto !important; column-gap: 8px !important; row-gap: 2px !important; align-items: center !important; margin-bottom: 4px !important; }
+  .simple-head .title-wrap { display: contents !important; }
+  .simple-head .simple-title { grid-column: 1; grid-row: 1; justify-self: start; text-align: left !important; font-size: 26px !important; margin: 0 !important; }
+  .simple-title::after { left: 0 !important; transform: none !important; width: 36px; }
+  .simple-head .simple-sum { grid-column: 1 / -1; grid-row: 2; justify-self: start; text-align: left !important; font-size: 13px !important; margin: 6px 0 0 !important; }
+  .simple-head .simple-tools { grid-column: 2 !important; grid-row: 1; justify-self: end !important; gap: 6px !important; }
+  .simple-tools #undo-btn, .simple-tools .add-btn { height: 34px !important; padding: 0 12px !important; font-size: 13.5px !important; }
+  .simple-tools #undo-btn svg, .simple-tools .add-btn svg { width: 15px; height: 15px; }
+
+  .sgroup .ssec { margin: 16px 0 8px !important; }
+  .srow .sline { padding: 12px 12px !important; gap: 10px !important; }
+  .srow .sdetails { padding: 0 12px 12px 44px !important; }
+  .srow .extend { margin: 0 12px 10px 44px; }
+
+  /* chat: as tall as its messages, never off the top, sits above the keyboard */
+  body.assist-open .sbottom { left: 8px !important; right: 8px !important; width: auto !important; bottom: 10px !important; top: auto !important;
+    height: auto !important; min-height: 240px; max-height: calc(100dvh - 24px) !important; }
+  body.assist-open .assist-toggle.bubble-btn { display: none !important; }   /* the chat has its own ✕ */
+}
+/* Phone only, in the style of a reminders app: big title on the left, small grey section labels,
+   soft grey cards without borders, a smaller Assistant bubble. PC and laptop are unchanged. */
+@media (max-width: 640px) {
+  .simple-head .simple-title { font-size: 28px !important; }
+  .simple-title::after { display: none; }
+  .sgroup .ssec { margin: 18px 2px 8px !important; font-size: 14px !important; font-weight: 600 !important; color: var(--muted) !important; letter-spacing: 0 !important; }
+  .sgroup .ssec * { font-size: 13px !important; font-weight: 500 !important; }
+  .sgroup-rows { gap: 8px !important; }
+  .srow { border: 0 !important; border-radius: 18px !important; background: var(--panel-2) !important; box-shadow: none !important; }
+  .srow:hover { transform: none; box-shadow: none !important; }
+  .srow:active { background: color-mix(in srgb, var(--accent) 8%, var(--panel-2)) !important; }
+  .srow.done { opacity: .85; }
+  .srow .sline { padding: 14px 12px 14px 14px !important; align-items: center; }
+  .srow .sname { font-size: 15.5px !important; }
+  .srow .swhen { font-size: 13px !important; }
+  .srow .smore { font-size: 12.5px !important; padding: 4px 6px !important; }
+  .srow .sdel svg { width: 18px; height: 18px; }
+  .assist-toggle.bubble-btn { width: 104px !important; height: 64px !important; right: 14px !important; bottom: 14px !important; }
+  .bubble-btn .bubble-text { font-size: 13px !important; }
+  .bubble-btn .assist-dot { left: 80px !important; }
+  .simple-card { padding-bottom: 90px !important; }
+}
+@media (max-width: 640px) {
+  .sgroup .ssec h2, .sgroup .ssec.s-today h2, .sgroup .ssec.s-tomorrow h2, .sgroup .ssec.s-upcoming h2 { font-size: 15px !important; font-weight: 700 !important; color: var(--muted) !important; letter-spacing: 0 !important; }
+  .sgroup .ssec h2 * { font-size: 13px !important; font-weight: 500 !important; }
+  .sgroup-rows .srow:last-child, .sgroup-rows .srow:last-child:hover { border: 0 !important; }
+}
+@media (max-width: 640px) {
+  .sgroup-rows .srow.flash, .sgroup-rows .srow.highlight { background: var(--panel-2) !important; animation: row-flash-phone 2.2s ease-out 1; }
+  @keyframes row-flash-phone { 0%, 35% { background: var(--accent-soft); } 100% { background: var(--panel-2); } }
+}
+@media (max-width: 640px) { .sgroup-rows .srow, .sgroup-rows .srow:last-child, .sgroup-rows .srow:first-child { border-radius: 18px !important; } }
