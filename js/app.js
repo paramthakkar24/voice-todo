@@ -1175,6 +1175,27 @@
     });
   }
 
+  /* click somewhere else and things close by themselves */
+  if (editDlg) {
+    // the form: a click on the dark area around it (the dialog itself, not its content) closes it
+    var downOnBackdrop = false;
+    editDlg.addEventListener('pointerdown', function (e) { downOnBackdrop = e.target === editDlg; });
+    editDlg.addEventListener('click', function (e) {
+      if (e.target !== editDlg || !downOnBackdrop) return;
+      var r = editDlg.getBoundingClientRect();
+      var inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      if (!inside) editDlg.close();
+    });
+  }
+  document.addEventListener('click', function (e) {
+    // "Things You Can Say"
+    Array.prototype.forEach.call(document.querySelectorAll('details.examples[open]'), function (d) { if (!d.contains(e.target)) d.open = false; });
+    // a card's open details: a click outside that card closes them
+    if (expanded.length && !(editDlg && editDlg.open) && !e.target.closest('.task[data-id="' + expanded[0] + '"]') && !e.target.closest('.toast, .toasts')) {
+      expanded = []; render();
+    }
+  });
+
   var quickAdd = document.getElementById('quick-add'), quickBox = document.getElementById('quick-add-box');
   if (quickAdd) quickAdd.addEventListener('submit', function (e) {
     e.preventDefault();
@@ -1471,7 +1492,7 @@
     moreB.setAttribute('aria-label', (isOpen ? 'Hide details of ' : 'Show details of ') + task.title); moreB.title = 'Details';
     moreB.addEventListener('click', function () {
       var i = expanded.indexOf(task.id);
-      if (i >= 0) expanded.splice(i, 1); else expanded.push(task.id);
+      if (i >= 0) expanded.splice(i, 1); else expanded = [task.id];   // opening one closes the one opened before
       render();
       var again = document.querySelector('.task[data-id="' + task.id + '"] .tool.more'); if (again) again.focus();
     });
