@@ -147,7 +147,7 @@
      */
     function when(task) {
       if (!task.due) return '';
-      if (task.repeat) return [i18n.repeatText(task, 'en', false), clockText(task), task.repeatUntil ? 'until ' + untilText(task) : ''].filter(Boolean).join(' ');
+      if (task.repeat) return [i18n.repeatText(task, 'en', false), clockText(task), task.repeatUntil && task.repeat !== 'dates' ? 'until ' + untilText(task) : ''].filter(Boolean).join(' ');
       return whenShort(task);
     }
     // "at 6 PM" / "from 10 AM to 7 PM"
@@ -279,10 +279,44 @@
       }, now());
       if (past && askForSchedule) { state.lastTaskId = task.id; return askPastFix(task, d, { when: true }); }
       if (rep.repeat || rep.days) task = applyRepeat(task, rep);
+      if (draft.schedule) task = applySchedule(task, draft.schedule);
       state.lastTaskId = task.id;
       resetView();
       if (!task.draft) return reply(addedText(task), { kind: 'success', changedId: task.id });
       return startSetup(task, M('drafted', { title: task.title, when: when(task), verb: draft.verb }));
+    }
+
+    /** Chosen dates of every month (1st, 15th…): starts on the next of those dates. */
+    function setMonthDays(task, days) {
+      var list = days.map(Number).filter(function (n, i, a) { return n >= 1 && n <= 31 && a.indexOf(n) === i; }).sort(function (a, b) { return a - b; });
+      if (list.length === 1) return applyRepeat(task, { repeat: 'monthly', monthDay: list[0] });
+      var base = task.due ? new Date(task.due) : nlu.startOfDay(now()), g = 0;
+      if (base < nlu.startOfDay(now())) base = nlu.startOfDay(now());
+      while ((!nlu.isMonthDayHit(base, list) || (task.dueHasTime && base <= now())) && ++g < 400) base.setDate(base.getDate() + 1);
+      return store.update(task.id, { repeat: 'monthdays', repeatDays: list, repeatNth: null, monthDay: null, due: base.toISOString(), dueHasTime: !!task.dueHasTime }, now());
+    }
+
+    /** "on 5th, 7th and 12th", "from 1st to 10th", "this week only", "until the end of the month", "every year" */
+    function applySchedule(task, s) {
+      var day = function (k) { var p = k.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); };
+      if (s.yearly && task.due) task = applyRepeat(task, { repeat: 'yearly' });
+      if (s.monthDays && s.monthDays.length > 1) task = setMonthDays(task, s.monthDays);
+      if (s.dates && s.dates.length > 1 && task.due) {
+        task = store.update(task.id, { repeat: 'dates', repeatDays: s.dates.slice(), repeatNth: null, monthDay: null, repeatUntil: dayIso(day(s.dates[s.dates.length - 1])) }, now());
+      }
+      if (s.range && task.due) {
+        if (!task.repeat) task = applyRepeat(task, { repeat: 'daily' });
+        task = store.update(task.id, { repeatUntil: dayIso(day(s.range.to)) }, now());
+      }
+      if (s.until) {
+        if (!task.repeat) task = applyRepeat(task, { repeat: 'daily' });
+        var base = task.due ? new Date(task.due) : now(), end;
+        if (s.until === 'week') { end = nlu.startOfDay(base); end.setDate(end.getDate() + (7 - end.getDay()) % 7); }
+        else if (s.until === 'year') end = new Date(base.getFullYear(), 11, 31);
+        else end = new Date(base.getFullYear(), base.getMonth() + 1, 0);
+        task = store.update(task.id, { repeatUntil: dayIso(end) }, now());
+      }
+      return task;
     }
 
     // "2-month goal, finish by February 3, 2027"
@@ -781,6 +815,9 @@
         case 'weekly': case 'days': return days.indexOf(wd) >= 0;
         case 'nth': return nlu.isNthWeekday(d, task.repeatNth || [], days[0]);
         case 'monthly': return d.getDate() === (task.monthDay || new Date(task.due).getDate());
+        case 'dates': return (task.repeatDays || []).indexOf(isoKey(d)) >= 0;
+        case 'yearly': var y0 = new Date(task.due); return d.getMonth() === y0.getMonth() && d.getDate() === y0.getDate();
+        case 'monthdays': return nlu.isMonthDayHit(d, task.repeatDays || []);
       }
       return false;
     }
@@ -788,7 +825,10 @@
     function offReason(task, d) {
       if ((task.skipDates || []).indexOf(dayKey(d)) >= 0) return 'holiday';
       if ((task.offDays || []).indexOf(d.getDay()) >= 0) return OFF_DAY_NAMES[d.getDay()];
+      // say it the way the rule says it: "2nd Saturday", or "last Friday" for a "last" rule
       var nth = Math.ceil(d.getDate() / 7);
+      var r = (task.offNth || []).filter(function (x) { return x.wd === d.getDay(); })[0];
+      if (r && r.n.indexOf(nth) < 0 && r.n.indexOf(-1) >= 0) return 'last ' + OFF_DAY_NAMES[d.getDay()];
       return ordinal(nth) + ' ' + OFF_DAY_NAMES[d.getDay()];
     }
     /** The next few days off for a routine, from today: [{ date, reason, label }] ("tomorrow (Sunday)"). */
@@ -823,12 +863,22 @@
 
     // reminder settings: on / off, how many minutes before; remembered in this browser
     var PREFS_KEY = 'voice-todo.prefs';
-    var prefs = { reminders: true, remindBefore: 10 };
+    // reminders: tasks, breaks, holidays and the morning summary can each be on or off
+    var prefs = { reminders: true, remindBefore: 10, breakReminders: true, holidayReminders: true, morningBrief: true };
     try { var sp = memory && JSON.parse(memory.getItem(PREFS_KEY) || 'null'); if (sp) prefs = Object.assign(prefs, sp); } catch (e) { /* defaults */ }
     function savePrefs() { if (memory) try { memory.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) { /* ignore */ } }
 
+    var PREF_NAMES = { reminders: 'Task reminders', breakReminders: 'Break reminders', holidayReminders: 'Holiday reminders', morningBrief: 'The morning summary' };
+    function setPref(key, value) {
+      if (key === 'remindBefore') { prefs.remindBefore = Math.max(0, Math.min(180, Number(value) || 0)); savePrefs(); return reply(M('remindLeadSet', { n: prefs.remindBefore }), { kind: 'success' }); }
+      if (!(key in PREF_NAMES)) return reply(M('gone'));
+      prefs[key] = !!value; savePrefs();
+      return reply(M('prefSet', { what: PREF_NAMES[key], on: prefs[key] }), { kind: 'success' });
+    }
+
     /** "stop reminders", "turn on reminders", "don't remind me about gym", "remind me 30 minutes before" */
     function doReminders(cmd) {
+      if (cmd.kind) return setPref(cmd.kind, cmd.on);           // "stop break reminders", "turn on the morning summary"
       if (cmd.minutes) {
         prefs.remindBefore = Math.max(1, Math.min(180, cmd.minutes)); prefs.reminders = true; savePrefs();
         return reply(M('remindLeadSet', { n: prefs.remindBefore }), { kind: 'success' });
@@ -841,7 +891,8 @@
         state.lastTaskId = list[0].id;
         return reply(M(cmd.on ? 'remindTaskOn' : 'remindTaskOff', { title: list[0].title }), { kind: 'success', changedId: list[0].id });
       }
-      prefs.reminders = !!cmd.on; savePrefs();
+      // "stop reminders" / "turn on reminders": all kinds at once
+      prefs.reminders = prefs.breakReminders = prefs.holidayReminders = prefs.morningBrief = !!cmd.on; savePrefs();
       return reply(M(cmd.on ? 'remindersOn' : 'remindersOff', { n: prefs.remindBefore }), { kind: 'success' });
     }
 
@@ -851,11 +902,15 @@
      * (After the time, checkDue asks "Did you finish it?".)
      */
     function reminderNotice() {
-      if (!prefs.reminders) return null;                // "stop reminders"
       var n = now(), key = dayKey(n), notes = state.notices || (state.notices = {});
-      var items = dayItems(n).filter(function (x) { return x.timed && !x.task.noRemind && !(x.task.parentId && store.get(x.task.parentId) && store.get(x.task.parentId).noRemind); });
-      // good morning: today's list, once, between 6 AM and noon
-      if (n.getHours() >= 6 && n.getHours() < 12 && !notes[key + '|brief']) {
+      var isBreak = function (t) { return !!(t.parentId && store.get(t.parentId)); };
+      var items = dayItems(n).filter(function (x) {
+        if (!x.timed || x.task.noRemind) return false;
+        if (isBreak(x.task)) return prefs.breakReminders && !store.get(x.task.parentId).noRemind;   // break reminders on / off
+        return prefs.reminders;                                                                        // task reminders on / off
+      });
+      // good morning: today's list, once, between 6 AM and noon (the morning summary can be turned off)
+      if (prefs.morningBrief && n.getHours() >= 6 && n.getHours() < 12 && !notes[key + '|brief']) {
         var all = dayItems(n).filter(function (x) { return !x.task.parentId && (!x.timed || x.end > n.getTime()); });
         notes[key + '|brief'] = true;
         if (all.length) {
@@ -865,18 +920,31 @@
         }
       }
       for (var i = 0; i < items.length; i++) {
-        var x = items[i], k = x.task.id + '|' + x.start, mins = (x.start - n.getTime()) / 60000;
-        // it's time ("It's 7 AM, time for Gym"), until 5 minutes after the start
+        var x = items[i], k = x.task.id + '|' + x.start, mins = (x.start - n.getTime()) / 60000, brk = isBreak(x.task);
+        var parent = brk ? store.get(x.task.parentId) : null;
+        // a break is over: "Break's over, back to Work (until 7 PM)"
+        if (brk) {
+          var endMins = (x.end - n.getTime()) / 60000;
+          if (endMins <= 0 && endMins > -5 && !notes['over|' + k]) {
+            notes['over|' + k] = notes['now|' + k] = notes['soon|' + k] = true;
+            var pEnd = parent.dueEnd && parent.dueHasTime ? occurrenceOn(parent, n) : null;
+            return reply(M('breakOver', { title: x.task.title, parent: parent.title,
+              until: pEnd ? hm(pEnd.getTime() + (new Date(parent.dueEnd) - new Date(parent.due))) : '' }), { highlightIds: [parent.id], reminder: true, kind: 'info' });
+          }
+        }
+        // it's time ("It's 7 AM, time for Gym"; "It's 1 PM, lunch break until 1:30 PM"), until 5 minutes after the start
         if (mins <= 0 && mins > -5 && !notes['now|' + k]) {
           notes['now|' + k] = notes['soon|' + k] = true;
-          state.lastTaskId = x.task.id;
-          return reply(M('remindNow', { title: x.task.title, at: hm(x.start), end: x.task.dueEnd ? hm(x.end) : '' }), { highlightIds: [x.task.id], remindTitle: x.task.title });
+          state.lastTaskId = brk ? parent.id : x.task.id;
+          if (brk) return reply(M('breakNow', { title: x.task.title, at: hm(x.start), end: hm(x.end) }), { highlightIds: [parent.id], remindTitle: x.task.title, alarm: !!(x.task.alarm || parent.alarm) });
+          return reply(M('remindNow', { title: x.task.title, at: hm(x.start), end: x.task.dueEnd ? hm(x.end) : '' }), { highlightIds: [x.task.id], remindTitle: x.task.title, alarm: !!x.task.alarm });
         }
         // a few minutes before ("Reminder: Gym at 7 AM, in 10 minutes")
-        if (mins > 0 && mins <= (prefs.remindBefore || REMIND_BEFORE) && !notes['soon|' + k]) {
+        var lead = typeof x.task.remindBefore === 'number' ? x.task.remindBefore : (prefs.remindBefore || REMIND_BEFORE);
+        if (mins > 0 && mins <= lead && !notes['soon|' + k]) {
           notes['soon|' + k] = true;
           state.lastTaskId = x.task.id;
-          return reply(M('remindSoon', { title: x.task.title, at: hm(x.start), mins: Math.max(1, Math.round(mins)) }), { highlightIds: [x.task.id], remindTitle: x.task.title });
+          return reply(M('remindSoon', { title: x.task.title, at: hm(x.start), mins: Math.max(1, Math.round(mins)) }), { highlightIds: [x.task.id], remindTitle: x.task.title, alarm: !!x.task.alarm });
         }
       }
       return null;
@@ -884,6 +952,7 @@
 
     /** Once a day: "No Work today, it's your Sunday off." and, in the evening, "Tomorrow is a holiday from Work." */
     function holidayNotice() {
+      if (!prefs.holidayReminders) return null;            // holiday reminders on / off
       var routines = store.ordered(now()).filter(function (t) { return t.repeat && !t.completed && !t.parentId; });
       var key = dayKey(now()), notes = state.notices || (state.notices = {});
       for (var i = 0; i < routines.length; i++) {
@@ -1214,7 +1283,7 @@
     }
     function repeatLabel(task) {
       if (!task.repeat) return '';
-      return i18n.repeatText(task, 'en', false) + (task.repeatUntil ? ' until ' + untilText(task) : '');
+      return i18n.repeatText(task, 'en', false) + (task.repeatUntil && task.repeat !== 'dates' ? ' until ' + untilText(task) : '');
     }
 
     function askDelete(task, how) {
@@ -1267,6 +1336,7 @@
     /* ---------------- holidays ---------------- */
 
     function dayKey(d) { d = new Date(d); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+    function isoKey(d) { d = new Date(d); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
     function isSkipped(task, d) {
       d = new Date(d);
       if ((task.skipDates || []).indexOf(dayKey(d)) >= 0) return true;                       // one-time holidays
@@ -1339,6 +1409,20 @@
     var WORK_TASK = /(?:^|\s)(?:job|work|office|duty|shift|naukri|college|school|class|classes|study|tuition|coaching|ऑफिस|नौकरी|ड्यूटी|जॉब|कॉलेज|स्कूल|ઓફિસ|નોકરી|ડ્યુટી|જોબ|કોલેજ|સ્કૂલ)(?=\s|$)/i;
 
     /** "no Job on December 25": a repeating task (and its breaks) skips that day. */
+    /** One holiday, or several days at once ("25 to 31 December"): one answer for all of them. */
+    function holidays(tasks, payload) {
+      var days = (payload.days || []).map(function (k) { var p = k.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); });
+      if (days.length < 2) return applyHoliday(tasks, new Date(payload.day));
+      var res = null;
+      days.forEach(function (d) { res = applyHoliday(tasks, d); });
+      var names = tasks.filter(function (t) { return t.repeat; }).map(function (t) { return '"' + t.title + '"'; });
+      if (!names.length) return res;
+      var f = function (d) { return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
+      var consecutive = days.every(function (d, i) { return !i || Math.round((d - days[i - 1]) / 864e5) === 1; });
+      var span = consecutive ? 'from ' + f(days[0]) + ' to ' + f(days[days.length - 1]) : 'on ' + days.map(f).join(', ');
+      return reply('Done, no ' + names.join(' and ') + ' ' + span + ' (' + days.length + ' days). No reminders on those days. Enjoy!', { kind: 'success', changedId: tasks[0].id });
+    }
+
     function applyHoliday(tasks, day) {
       var off = [], once = [];
       tasks.forEach(function (task) {
@@ -1373,21 +1457,25 @@
         return reply(M('askHolidayDay'), { kind: 'clarify' });
       }
       var day = new Date(p.date.y, p.date.m, p.date.d);
-      if (cmd.target) return runOnTarget('holiday', cmd.target, { day: day.toISOString() });
+      var payload = { day: day.toISOString(), days: cmd.days || null };
+      if (cmd.target) return runOnTarget('holiday', cmd.target, payload);
       if (cmd.pronoun) {
         var last = state.lastTaskId && store.get(state.lastTaskId);
-        if (last) return applyHoliday([last], day);
+        if (last) return holidays([last], payload);
       }
       // "tomorrow is a holiday": the repeating work tasks (job, office, class…), else whatever repeats that day
       var repeating = store.all().filter(function (t) { return t.repeat && !t.parentId && !t.completed; });
       var work = repeating.filter(function (t) { return WORK_TASK.test(' ' + t.title + ' '); });
       var thatDay = repeating.filter(function (t) { return t.due && dayKey(t.due) === dayKey(day); });
       var chosen = work.length ? work : thatDay;
+      // right after adding or changing a repeating task, "holiday on 25 Dec" means that one
+      var lastT = state.lastTaskId && store.get(state.lastTaskId);
+      if (lastT && lastT.repeat && !lastT.completed && !lastT.parentId && state.lastTouchTurn === state.turn - 1) chosen = [lastT];
       if (!chosen.length) {
-        state.pending = { type: 'askTarget', intent: 'holiday', payload: { day: day.toISOString() } };
+        state.pending = { type: 'askTarget', intent: 'holiday', payload: payload };
         return reply(M('holidayWhich'), { kind: 'clarify' });
       }
-      return applyHoliday(chosen, day);
+      return holidays(chosen, payload);
     }
 
     function completeOne(task) {
@@ -2285,7 +2373,7 @@
       if (intent === 'extend') return doExtend(task, payload && payload.days);
       if (intent === 'uncomplete') return doComplete(task, false);
       if (intent === 'update') return payload && payload.change ? doUpdate(task, payload.change) : askUpdateValue(task);
-      if (intent === 'holiday') return applyHoliday([task], new Date(payload.day));
+      if (intent === 'holiday') return holidays([task], payload);
       if (intent === 'offRule') return finishOffRule([task], payload.rule);
       return reply('Okay.');
     }
@@ -2556,6 +2644,11 @@
           if (p.type === 'confirmCreateGuess' && p.phrase && (yes || no)) { learned.known[phraseKey(p.phrase)] = yes ? 'task' : 'notTask'; saveLearned(); }
           if (yes) { state.pending = null; return doCreate(p.draft, p.type === 'confirmDuplicate'); }
           if (no) { state.pending = null; return reply(M('notAdded') + (p.type === 'confirmCreateGuess' ? ' ' + M('teachHint') : '')); }
+          // not a yes / no: something new ("dentist on Dec 12 at 4 pm", "learn guitar"). Handle that; this question comes back after.
+          if (p.type === 'confirmCreateGuess' && nlu.tidy(text).split(' ').length >= 2) {
+            state.pending = null; suspend(p);
+            return handleInner(text);
+          }
           return interrupt(text, M('repromptAdd', { title: p.draft.title || '' }));
 
         case 'askTitle':
@@ -2740,10 +2833,170 @@
       return null;
     }
 
+    /**
+     * Changes made by hand on the dashboard (click the circle, Edit, Delete). They work like the voice commands,
+     * so "undo" takes them back too. a = { type: 'toggle' | 'delete' | 'edit', id, patch }
+     */
+    function manual(a) {
+      state.turn = (state.turn || 0) + 1;
+      var before = store.snapshot();
+      var task = a && store.get(a.id), res;
+      if (a && a.type === 'add') {
+        // the "+ Add task" form
+        var t0 = nlu.tidy((a.patch && a.patch.title) || '');
+        if (!t0) res = reply(M('needName'), { kind: 'error' });
+        else {
+          var made = store.add({ title: nlu.capitalize(t0) }, now());
+          res = editTask(made, Object.assign({}, a.patch, { title: nlu.capitalize(t0) }));
+          res.say = M('addedByHand', { title: made.title, when: when(store.get(made.id)) });
+        }
+      } else if (!task) res = reply(M('gone'));
+      else if (a.type === 'toggle') res = doComplete(task, !task.completed);
+      else if (a.type === 'delete') { res = deleteNow(task); res.undoable = true; }
+      else if (a.type === 'edit') res = editTask(task, a.patch || {});
+      else if (a.type === 'extend') res = doExtend(task, a.days || 2);
+      else if (a.type === 'addBreak') res = addBreakByHand(task, a);
+      else if (a.type === 'removeBreak') { store.remove(task.id); res = reply(M('breakRemoved', { title: task.title }), { kind: 'success' }); }
+      else if (a.type === 'offRule') {
+        // "Regular days off" in the form: exactly these days (replaces the old ones), for the task and its breaks
+        var rule = { days: (a.days || []).map(Number), nth: (a.nth || []).map(function (r) { return { n: r.n.map(Number), wd: Number(r.wd) }; }) };
+        [task].concat(store.childrenOf(task.id)).forEach(function (x) {
+          var y = store.update(x.id, { offDays: rule.days.slice().sort(), offNth: rule.nth }, now());
+          if (y.repeat && y.due && isSkipped(y, y.due)) {
+            var nd = nextDate(y, y.due, new Date(y.due));
+            if (nd) store.update(y.id, { due: nd.toISOString(), dueEnd: y.dueEnd ? shiftEnd(y, nd.toISOString()) : null }, now());
+          }
+        });
+        res = reply(rule.days.length || rule.nth.length ? M('offRuleSet', { list: '"' + task.title + '"', when: offText(rule) }) : M('noDaysOff', { title: task.title }), { kind: 'success', changedId: task.id });
+      }
+      else if (a.type === 'offDays') {
+        // "Days off" ticks for a routine (and its breaks)
+        var days = (a.days || []).map(Number).filter(function (d) { return d >= 0 && d <= 6; });
+        [task].concat(store.childrenOf(task.id)).forEach(function (x) { store.update(x.id, { offDays: days }, now()); });
+        res = reply(days.length ? M('offRuleNoted', { when: joinAnd(days.map(function (d) { return 'every ' + OFF_DAY_NAMES[d]; })) }) : M('noDaysOff', { title: task.title }), { kind: 'success', changedId: task.id });
+      }
+      else if (a.type === 'addHoliday' || a.type === 'removeHoliday') {
+        var dp = String(a.date || '').split('-').map(Number), key = dp.length === 3 ? dp[0] + '-' + dp[1] + '-' + dp[2] : String(a.date);
+        [task].concat(store.childrenOf(task.id)).forEach(function (x) {
+          var skips = (x.skipDates || []).filter(function (k) { return k !== key; });
+          if (a.type === 'addHoliday') skips.push(key);
+          store.update(x.id, { skipDates: skips }, now());
+        });
+        if (a.type === 'addHoliday') {
+          task = store.get(task.id);
+          if (task.repeat && isSkipped(task, new Date(task.due))) {   // the next one was that day: move on
+            var nx = nextDate(task, task.due, new Date(task.due));
+            if (nx) store.update(task.id, { due: nx.toISOString(), dueEnd: task.dueEnd ? shiftEnd(task, nx.toISOString()) : null }, now());
+          }
+        }
+        var dayTxt = dp.length === 3 ? new Date(dp[0], dp[1] - 1, dp[2]).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) : a.date;
+        res = reply(M(a.type === 'addHoliday' ? 'holidayAddedByHand' : 'holidayRemovedByHand', { title: task.title, day: dayTxt }), { kind: 'success', changedId: task.id });
+      }
+      else if (a.type === 'rename') {
+        var nt = nlu.tidy(a.title || '');
+        if (!nt) res = reply(M('needName'), { kind: 'error' });
+        else { task = store.update(task.id, { title: nlu.capitalize(nt) }, now()); state.lastTaskId = task.id; res = reply(M('renamedTask', { title: task.title }), { kind: 'success', changedId: task.id }); }
+      }
+      else res = reply(M('gone'));
+      var after = store.snapshot();
+      if (after !== before) state.history = (state.history || []).concat([{ before: before, said: describeChange(before, after), turn: state.turn }]).slice(-10);
+      res.manual = true;
+      res.view = getView(); res.lang = state.lang; res.replyLang = rl(); res.awaiting = state.pending ? state.pending.type : null;
+      if (!res.repeated) state.lastSay = res.say;
+      remember();
+      return res;
+    }
+
+    /** "Add break" in the Edit form: a name, a start and an end (or the usual length for lunch / tea). */
+    function addBreakByHand(task, a) {
+      if (!task.due) return reply(M('breakNeedsTime', { title: task.title }), { kind: 'error' });
+      var title = nlu.capitalize(nlu.tidy(a.title || 'Break'));
+      var kind = BREAK_KINDS.filter(function (k) { return k.re.test(title); })[0];
+      var s = String(a.start || '').split(':').map(Number);
+      if (s.length < 2 || isNaN(s[0])) return reply(M('breakNeedsTime', { title: task.title }), { kind: 'error' });
+      var at = nlu.startOfDay(new Date(task.due)); at.setHours(s[0], s[1] || 0, 0, 0);
+      var end = null;
+      if (a.end) { var e = String(a.end).split(':').map(Number); end = new Date(at); end.setHours(e[0], e[1] || 0, 0, 0); if (end <= at) end = null; }
+      if (!end) end = new Date(at.getTime() + (kind ? kind.len : 15) * 60000);
+      var made = addBreaks(task, [{ title: title, due: at.toISOString(), dueEnd: end.toISOString() }])[0];
+      state.lastTaskId = task.id;
+      return reply(M('breakAddedByHand', { title: made.title, parent: task.title, from: nlu.formatTime(at), to: nlu.formatTime(end) }), { kind: 'success', changedId: task.id });
+    }
+
+    /** The Edit form: name, date, start time, end time, note. */
+    function editTask(task, p) {
+      var title = nlu.tidy(p.title || '');
+      if (!title) return reply(M('needName'), { kind: 'error' });
+      var patch = { title: title, description: nlu.tidy(p.description || '') };
+      var date = p.date ? p.date.split('-').map(Number) : null, time = p.time ? p.time.split(':').map(Number) : null;
+      if (date || time) {
+        var d = date ? new Date(date[0], date[1] - 1, date[2]) : nlu.startOfDay(now());
+        if (time) d.setHours(time[0], time[1] || 0, 0, 0);
+        patch.due = d.toISOString();
+        patch.dueHasTime = !!time;
+        patch.dueEnd = null;
+        if (time && p.end) {
+          var e = p.end.split(':').map(Number), end = new Date(d); end.setHours(e[0], e[1] || 0, 0, 0);
+          if (end <= d) end.setDate(end.getDate() + 1);
+          patch.dueEnd = end.toISOString();
+        }
+      } else { patch.due = null; patch.dueHasTime = false; patch.dueEnd = null; }
+      if (patch.due !== task.due) { patch.missed = false; patch.checkedDue = null; patch.ampmGuess = false; patch.dayGuess = false; patch.deadline = task.deadline && patch.due ? task.deadline : null; }
+      // reminder: minutes before (0 = at the time), 'off' = none, 'default' = the general setting; alarm sound on / off
+      if (p.remind !== undefined) {
+        patch.noRemind = p.remind === 'off';
+        patch.remindBefore = /^\d+$/.test(String(p.remind)) ? Number(p.remind) : null;
+      }
+      if (p.alarm !== undefined) patch.alarm = !!p.alarm;
+      task = store.update(task.id, patch, now());
+      // repeat: none / every day / weekdays / every week (that weekday) / every month (that date)
+      if (p.repeat !== undefined) {
+        if (p.repeat === 'none' || !p.repeat) {
+          if (task.repeat) task = store.update(task.id, { repeat: null, repeatDays: null, repeatNth: null, monthDay: null, repeatUntil: null }, now());
+        } else if (task.due) {
+          var dueD = new Date(task.due), kind = p.repeat, until = null;
+          // "This week" / "This month": every day from the task's date to Sunday / the month's last day
+          if (kind === 'thisweek' || kind === 'thismonth') {
+            var s0 = nlu.startOfDay(dueD);
+            until = kind === 'thisweek' ? new Date(s0.getFullYear(), s0.getMonth(), s0.getDate() + (7 - s0.getDay()) % 7) : new Date(s0.getFullYear(), s0.getMonth() + 1, 0);
+            kind = 'daily';
+          }
+          task = store.update(task.id, { repeatDays: null, repeatNth: null, monthDay: null, repeatUntil: until ? dayIso(until) : null }, now());
+          if (kind === 'range' && p.until) {
+            // "1st to 10th": every day from the date to the last day
+            task = store.update(task.id, { repeatUntil: p.until > isoKey(dueD) ? dayIso(new Date(p.until.split('-')[0], p.until.split('-')[1] - 1, p.until.split('-')[2])) : null }, now());
+            task = applyRepeat(task, { repeat: 'daily' });
+          } else if (kind === 'dates' && p.dates && p.dates.length > 1) {
+            // only on the chosen dates
+            var list = p.dates.slice().sort();
+            var last = list[list.length - 1].split('-');
+            task = store.update(task.id, { repeat: 'dates', repeatDays: list, repeatUntil: dayIso(new Date(+last[0], +last[1] - 1, +last[2])) }, now());
+          } else if (kind === 'monthdays' && p.monthDays && p.monthDays.length) {
+            task = setMonthDays(task, p.monthDays);
+          } else if (kind === 'days' && p.days && p.days.length) {
+            // chosen weekdays (Mon, Wed, Fri…); one day is simply "every Monday"
+            var wds = p.days.map(Number).filter(function (d, i, a) { return d >= 0 && d <= 6 && a.indexOf(d) === i; }).sort();
+            task = wds.length === 1 ? applyRepeat(task, { repeat: 'weekly', weekday: wds[0] }) : applyRepeat(task, { repeat: 'days', weekdays: wds });
+          } else task = applyRepeat(task, { repeat: kind, weekday: kind === 'weekly' ? dueD.getDay() : null, monthDay: kind === 'monthly' ? dueD.getDate() : null });
+          // Until (end of this week / month / a day) for every day, working days, chosen weekdays
+          if (/^(?:daily|weekdays|days|monthdays)$/.test(p.repeat) && p.until !== undefined) {
+            var up = p.until ? p.until.split('-') : null;
+            task = store.update(task.id, { repeatUntil: up ? dayIso(new Date(+up[0], +up[1] - 1, +up[2])) : null }, now());
+          }
+        }
+      }
+      state.lastTaskId = task.id;
+      resetView();
+      return reply(M('savedTask', { title: task.title, when: when(task) }), { kind: 'success', changedId: task.id });
+    }
+
     function handle(text) {
       state.turn = (state.turn || 0) + 1;
       var before = store.snapshot ? store.snapshot() : null;
+      var lastBefore = state.lastTaskId, snapBefore = store.get(state.lastTaskId || '') ? JSON.stringify(store.get(state.lastTaskId)) : '';
       var res0 = handleInner(text);
+      // which turn last added or changed a task ("holiday on 25 Dec" right after means that task)
+      if (state.lastTaskId && (state.lastTaskId !== lastBefore || JSON.stringify(store.get(state.lastTaskId) || '') !== snapBefore)) state.lastTouchTurn = state.turn;
       if (before !== null && res0) {
         var after = store.snapshot();
         if (after !== before && !state.justUndid) {
@@ -2867,7 +3120,14 @@
       history: function () { return learned.history.slice(); },
       /** next days off for a routine, for the dashboard: [{ date, reason, label }] */
       upcomingOff: function (task, count) { return upcomingOff(task, count || 1, 31); },
-      checkDue: checkDue
+      /** when a task (or a break) happens on a day, holidays skipped; null if not that day */
+      occurrenceOn: function (task, day) { return occurrenceOn(task, day); },
+      checkDue: checkDue,
+      /** reminder settings, for the header bell */
+      prefs: function () { return Object.assign({}, prefs); },
+      /** the Reminders menu: setPref('breakReminders', false) etc. Returns the spoken reply. */
+      setPref: function (key, value) { return finishReply(setPref(key, value), key); },
+      manual: manual
     };
   }
 

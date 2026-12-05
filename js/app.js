@@ -76,6 +76,18 @@
     ui.mic.setAttribute('aria-pressed', String(wantListening));
     ui.mic.setAttribute('aria-label', wantListening ? 'Stop listening' : 'Start listening');
     ui.mic.classList.toggle('listening', wantListening && recognizing && !speaking);
+    setBarPlaceholder();
+  }
+  // voice and typing share one box: while listening it says so, and shows the words as they come in
+  var DEFAULT_PLACEHOLDER = 'Speak or type a task…';
+  var liveWords = '';
+  setTimeout(setBarPlaceholder, 0);
+  function setBarPlaceholder() {
+    var box = document.getElementById('type-box'), bar = ui.mic.closest('.assistant');
+    if (!box || !bar) return;
+    bar.classList.toggle('is-listening', !!wantListening);
+    bar.classList.toggle('is-hearing', !!(wantListening && liveWords));
+    box.placeholder = wantListening ? (liveWords || (speaking ? 'Speaking… just talk to interrupt' : 'Listening… speak now')) : DEFAULT_PLACEHOLDER;
   }
 
   function showBanner(html, isError) {
@@ -86,24 +98,59 @@
   function hideBanner() { ui.banner.hidden = true; }
 
   function showHeard(text, interim) {
+    // a new sentence: the last turn moves up into the conversation
+    if (!liveMoved && turns.length) { renderLog(true); liveMoved = true; }
+    if (heardMsg) heardMsg.hidden = false;
+    ui.replyBubble.classList.add('thinking');
+    chatStarted(); scrollChat();
     ui.heard.textContent = text;
     ui.heard.classList.toggle('interim', !!interim);
     ui.heard.classList.remove('placeholder');
+    // words still coming in show inside the input; once final they move to the small "You said" line
+    liveWords = interim && text !== '…' ? text : '';
+    setBarPlaceholder();
   }
 
   function showReply(text, kind) {
     hasReplied = true;
     ui.reply.textContent = text;
     ui.replyBubble.dataset.kind = kind || 'info';
+    ui.replyBubble.classList.remove('thinking');
+    if (heardMsg && ui.heard.classList.contains('placeholder')) heardMsg.hidden = true;   // nothing said yet
+    chatStarted(); scrollChat();
   }
 
+  /* ---------- the chat ----------
+   * Older turns are bubbles in #log (oldest first). The newest turn stays in the "live" pair
+   * (#heard + #reply) at the bottom, shown bigger. When you start a new sentence, the live pair
+   * moves up into the log and the new words take its place. */
+  var turns = [], liveMoved = false;
+  var thread = $('chat-thread'), heardMsg = $('heard-msg');
+  function bubble(cls, text, tag) {
+    var li = document.createElement('li'); li.className = 'msg ' + cls;
+    if (cls === 'bot') { var av = document.createElement('span'); av.className = 'bot-avatar'; av.setAttribute('aria-hidden', 'true'); av.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg>'; li.appendChild(av); }
+    var p = document.createElement('p'); p.className = 'msg-text'; p.textContent = text;
+    if (tag) { var t = document.createElement('span'); t.className = 'msg-tag'; t.textContent = tag; p.insertBefore(t, p.firstChild); }
+    li.appendChild(p); return li;
+  }
+  function renderLog(all) {
+    if (!ui.log) return;
+    ui.log.innerHTML = '';
+    (all ? turns : turns.slice(0, -1)).forEach(function (t) {
+      if (t.you && t.you !== '✋') ui.log.appendChild(bubble('me', t.you));
+      ui.log.appendChild(bubble('bot', t.bot, !t.you ? '🔔 Reminder' : t.you === '✋' ? '✋ By hand' : ''));
+    });
+  }
+  function chatStarted() { if (thread) thread.classList.remove('is-empty'); }
+  function scrollChat() { if (thread) requestAnimationFrame(function () { thread.scrollTop = thread.scrollHeight; }); }
   function addLog(you, bot) {
-    var li = document.createElement('li');
-    var a = document.createElement('div'); a.className = 'you'; a.textContent = you ? '“' + you + '”' : '🔔';
-    var b = document.createElement('div'); b.className = 'bot'; b.textContent = bot;
-    li.appendChild(a); li.appendChild(b);
-    ui.log.insertBefore(li, ui.log.firstChild);
-    while (ui.log.children.length > 12) ui.log.removeChild(ui.log.lastChild);
+    turns.push({ you: you, bot: bot });
+    if (turns.length > 60) turns.shift();
+    liveMoved = false;
+    renderLog(false);
+    if (heardMsg) heardMsg.hidden = !you || you === '✋';
+    ui.replyBubble.dataset.tag = !you ? '🔔 Reminder' : you === '✋' ? '✋ By hand' : '';
+    chatStarted(); scrollChat();
   }
 
   /* ---------- text to speech ---------- */
@@ -575,6 +622,7 @@
     ui.heard.title = understood !== text ? 'Heard: ' + text : '';
     if (res.switchLang) setLanguage(res.switchLang);
     if (res.voice) adjustVoice(res.voice);
+    if (typeof updateRemindBtn === 'function') updateRemindBtn();
     lastResult = { changedId: res.changedId || null, highlightIds: res.highlightIds || [] };
     render();
     showReply(res.say, res.kind);
@@ -596,6 +644,728 @@
   var ICON_CAL = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>';
   var ICON_CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
   var ICON_REPEAT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2.5 20.5 6 17 9.5"/><path d="M3.5 11.5V10a4 4 0 0 1 4-4h13"/><path d="M7 21.5 3.5 18 7 14.5"/><path d="M20.5 12.5V14a4 4 0 0 1-4 4h-13"/></svg>';
+
+  var ICON_EDIT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="m14 7 3 3"/></svg>';
+  var ICON_TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
+
+  /* ---------- changes by hand: click the circle, Edit, Delete ---------- */
+
+  function runManual(action) {
+    var res = assistant.manual(action);
+    lastResult = { changedId: res.changedId || null, highlightIds: res.highlightIds || [] };
+    showReply(res.say, res.kind);
+    addLog('✋', res.say);
+    render();
+    if (res.undoable) popup({ say: res.say, undoable: true, reminder: false });
+    return res;
+  }
+
+  var editDlg = document.getElementById('edit-dialog'), editId = null, editMode = 'edit';
+
+  /** Click a task's name to rename it right there: Enter saves, Esc cancels. */
+  function renameInline(h, task) {
+    if (h.querySelector('input')) return;
+    var input = document.createElement('input');
+    input.type = 'text'; input.className = 'rename'; input.value = task.title; input.maxLength = 120;
+    input.setAttribute('aria-label', 'New name for ' + task.title);
+    h.textContent = ''; h.appendChild(input); input.focus(); input.select();
+    var done = false;
+    function finish(save) {
+      if (done) return; done = true;
+      var v = input.value.trim();
+      h.textContent = save && v ? v : task.title;           // the box goes first, so the list can redraw
+      if (save && v && v !== task.title) runManual({ type: 'rename', id: task.id, title: v });
+      else render();
+    }
+    input.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', function () { finish(true); });
+    input.addEventListener('click', function (e) { e.stopPropagation(); });
+  }
+  /* ---------- When: Today · Tomorrow · Working Days · Every Day · Pick Days · Pick Dates (+ For) ----------
+   * One place for the day and the repeat. "For" (Once · This Month · This Year · Always) says how long.
+   * Pick Dates is a month calendar: Once = only those dates; otherwise those dates every month. */
+  var W = { mode: null, days: [], dates: [], howLong: 'once', view: null, keepText: '', keepUntil: '', ackShort: false };
+  var MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  function isoOf(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function dayOf(k) { var p = k.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
+  function addD(d, n) { var x = new Date(d); x.setDate(x.getDate() + n); return x; }
+  function today0() { var n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); }
+  function weekEnd(d) { return addD(d, (7 - d.getDay()) % 7); }
+  function monthEnd(d) { return new Date(d.getFullYear(), d.getMonth() + 1, 0); }
+
+  /** What the chosen When / For means for the hidden repeat field (used by Breaks / Days off too). */
+  function whenRepeat() {
+    switch (W.mode) {
+      case 'weekdays': case 'daily': return W.mode;
+      case 'days': return W.days.length ? 'days' : 'none';
+      case 'dates': return !W.dates.length ? 'none' : W.howLong === 'once' ? (W.dates.length > 1 ? 'dates' : 'none') : 'monthdays';
+      case 'keep': return 'keep';
+    }
+    return 'none';
+  }
+  /** The first day of the task. */
+  function whenStart() {
+    var t0 = today0();
+    if (W.mode === 'today') return t0;
+    if (W.mode === 'tomorrow') return addD(t0, 1);
+    if (W.mode === 'dates') return W.dates.length ? dayOf(W.dates.slice().sort()[0]) : null;
+    if (W.mode === 'weekdays') { var d = t0; while (d.getDay() === 0 || d.getDay() === 6) d = addD(d, 1); return d; }
+    if (W.mode === 'days' && W.days.length) { var e = t0, g = 0; while (W.days.indexOf(e.getDay()) < 0 && ++g < 8) e = addD(e, 1); return e; }
+    if (W.mode) return t0;
+    return null;
+  }
+  /** The last day from "For": Once (this week), This Month, This Year, Always. */
+  function whenUntil(start) {
+    if (W.howLong === 'keep') return undefined;           // an end set earlier: kept
+    if (W.howLong === 'always' || !start) return '';
+    if (W.howLong === 'once') return W.mode === 'dates' ? '' : isoOf(weekEnd(start));
+    if (W.howLong === 'month') return isoOf(monthEnd(start));
+    return isoOf(new Date(start.getFullYear(), 11, 31));
+  }
+  /** The save: date, repeat and how long, from the When section. */
+  function whenPatch(f, patch) {
+    var rep = whenRepeat(), start = whenStart();
+    patch.date = W.mode === 'keep' ? f.date.value : start ? isoOf(start) : '';
+    if (rep === 'keep') { patch.repeat = undefined; return patch; }
+    patch.repeat = rep;
+    if (rep === 'days') patch.days = W.days.slice();
+    if (rep === 'dates') patch.dates = W.dates.slice().sort();
+    if (rep === 'monthdays') patch.monthDays = W.dates.map(function (k) { return dayOf(k).getDate(); }).filter(function (n, i, a) { return a.indexOf(n) === i; });
+    if (/^(?:daily|weekdays|days|monthdays)$/.test(rep)) { var u = whenUntil(start); if (u !== undefined) patch.until = u; }
+    return patch;
+  }
+  function untilKind(t, start) {
+    if (!t.repeatUntil) return 'always';
+    var u = new Date(t.repeatUntil); u = new Date(u.getFullYear(), u.getMonth(), u.getDate());
+    var s = start || today0();
+    if (u.getTime() === weekEnd(s).getTime() && t.repeat !== 'monthdays') return 'once';
+    if (u.getMonth() === 11 && u.getDate() === 31) return 'year';     // (in December, month end and year end are the same day)
+    if (u.getTime() === monthEnd(s).getTime()) return 'month';
+    return 'keep';
+  }
+  /** Fill the When section from a saved task. */
+  function whenLoad(t) {
+    W = { mode: null, days: [], dates: [], howLong: 'always', view: null, keepText: '', keepUntil: '', ackShort: true };
+    var due = t && t.due ? new Date(t.due) : null, due0 = due ? new Date(due.getFullYear(), due.getMonth(), due.getDate()) : null, t0 = today0();
+    if (!t || !due0) { W.view = t0; return; }
+    W.view = new Date(due0.getFullYear(), due0.getMonth(), 1);
+    if (!t.repeat) {
+      if (due0.getTime() === t0.getTime()) W.mode = 'today';
+      else if (due0.getTime() === addD(t0, 1).getTime()) W.mode = 'tomorrow';
+      else { W.mode = 'dates'; W.dates = [isoOf(due0)]; W.howLong = 'once'; }
+      return;
+    }
+    if (t.repeat === 'daily' || t.repeat === 'weekdays') W.mode = t.repeat;
+    else if (t.repeat === 'days' || t.repeat === 'weekly') { W.mode = 'days'; W.days = t.repeat === 'days' ? (t.repeatDays || []).slice() : [due0.getDay()]; }
+    else if (t.repeat === 'dates') { W.mode = 'dates'; W.dates = (t.repeatDays || []).map(function (k) { return isoOf(dayOf(k)); }); W.howLong = 'once'; return; }
+    else if (t.repeat === 'monthdays' || (t.repeat === 'monthly' && !t.repeatNth)) {
+      W.mode = 'dates';
+      var nums = t.repeat === 'monthdays' ? t.repeatDays || [] : [t.monthDay || due0.getDate()], last = monthEnd(due0).getDate();
+      W.dates = nums.map(function (n) { return isoOf(new Date(due0.getFullYear(), due0.getMonth(), Math.min(n, last))); });
+      W.ackShort = true;
+    } else { W.mode = 'keep'; W.keepText = VT.i18n.repeatText(t, 'en', true); return; }
+    W.howLong = untilKind(t, due0);
+    if (W.howLong === 'keep') W.keepUntil = 'Until ' + shortDate(t.repeatUntil);
+  }
+
+  /** Draw the When section. */
+  function whenDraw() {
+    var f = editDlg && editDlg.querySelector('form');
+    if (!f) return;
+    var picking = W.mode === 'days' || W.mode === 'dates';
+    document.getElementById('pick-kind').hidden = !picking;
+    Array.prototype.forEach.call(document.querySelectorAll('#pick-kind .pk'), function (b) { b.setAttribute('aria-pressed', String(b.dataset.k === W.mode)); });
+    Array.prototype.forEach.call(document.querySelectorAll('#when-chips .wc'), function (b) {
+      var on = b.dataset.w === W.mode || (b.dataset.w === 'pick' && picking);
+      b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); b.setAttribute('role', 'radio');
+      if (b.dataset.w === 'keep') { b.hidden = W.mode !== 'keep'; b.textContent = W.keepText; }
+    });
+    document.getElementById('when-days').hidden = W.mode !== 'days';
+    Array.prototype.forEach.call(document.querySelectorAll('#when-days .rd'), function (b) {
+      b.setAttribute('aria-pressed', W.days.indexOf(Number(b.dataset.d)) >= 0 ? 'true' : 'false');
+    });
+    document.getElementById('when-cal').hidden = W.mode !== 'dates';
+    if (W.mode === 'dates') drawWhenCal();
+    var forRow = document.getElementById('repeat-until-row'), sel = document.getElementById('repeat-until');
+    forRow.hidden = !/^(?:weekdays|daily|days|dates)$/.test(W.mode || '');
+    sel.querySelector('option[value="once"]').textContent = W.mode === 'dates' ? 'Once (Only These Dates)' : 'Once (This Week)';
+    var ko = sel.querySelector('option[value="keep"]'); ko.hidden = !W.keepUntil; ko.textContent = W.keepUntil;
+    sel.value = W.howLong;
+    // 29th–31st repeated every month: not every month has them
+    var high = W.mode === 'dates' && W.howLong !== 'once' ? W.dates.map(function (k) { return dayOf(k).getDate(); }).filter(function (n) { return n >= 29; }) : [];
+    var sm = document.getElementById('short-month');
+    sm.hidden = !high.length || W.ackShort;
+    if (high.length) {
+      var n = Math.max.apply(null, high), ord = n + (n === 31 ? 'st' : 'th');
+      document.getElementById('short-month-text').textContent = 'Not every month has the ' + ord + '. In shorter months it will be on the last day (' +
+        (n === 31 ? 'Apr 30, Feb 28' : n === 30 ? 'Feb 28' : 'Feb 28 in most years') + '). Keep it, or pick another date?';
+    }
+    // the hidden fields the rest of the form uses
+    f.repeat.value = whenRepeat();
+    var st = whenStart();
+    f.date.value = W.mode === 'keep' ? f.date.value : st ? isoOf(st) : '';
+    var hint = document.getElementById('wcal-hint');
+    if (hint) hint.textContent = !W.dates.length ? 'Tap one date or several.' : W.howLong === 'once' ? W.dates.length + (W.dates.length === 1 ? ' date' : ' dates') + ' picked · only these days'
+      : W.dates.length + (W.dates.length === 1 ? ' date' : ' dates') + ' picked · repeats every month';
+  }
+  function drawWhenCal() {
+    var grid = document.getElementById('wcal-grid'), v = W.view || today0(), t0 = today0();
+    document.getElementById('wcal-title').textContent = MONTHS_LONG[v.getMonth()] + ' ' + v.getFullYear();
+    grid.innerHTML = '';
+    var first = new Date(v.getFullYear(), v.getMonth(), 1), last = monthEnd(first).getDate();
+    for (var i = 0; i < first.getDay(); i++) { var gap = document.createElement('span'); gap.className = 'wcal-gap'; grid.appendChild(gap); }
+    var picked = W.dates, every = W.howLong !== 'once', nums = picked.map(function (k) { return dayOf(k).getDate(); });
+    for (var d = 1; d <= last; d++) {
+      var day = new Date(v.getFullYear(), v.getMonth(), d), k = isoOf(day);
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'wcal-day'; b.textContent = d; b.dataset.iso = k;
+      var on = picked.indexOf(k) >= 0, same = every && !on && nums.indexOf(d) >= 0;   // repeating: the same dates show in every month
+      if (on) b.classList.add('sel');
+      if (same) b.classList.add('again');
+      if (day.getTime() === t0.getTime()) b.classList.add('today');
+      if (day < t0) { b.classList.add('past'); b.disabled = true; }
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.setAttribute('aria-label', day.toDateString());
+      grid.appendChild(b);
+    }
+  }
+  function whenReset() {
+    W = { mode: null, days: [], dates: [], howLong: 'once', view: today0(), keepText: '', keepUntil: '', ackShort: false };   // For: Once by default
+  }
+  function whenInit() {
+    var f = editDlg && editDlg.querySelector('form');
+    if (!f) return;
+    function changed() { whenDraw(); renderExtras(); }
+    Array.prototype.forEach.call(document.querySelectorAll('#when-chips .wc'), function (b) {
+      b.addEventListener('click', function () {
+        var w = b.dataset.w;
+        if (w === 'keep') return;
+        if (w === 'pick') {
+          if (W.mode === 'days' || W.mode === 'dates') { W.mode = null; changed(); return; }   // tap again: clear
+          w = W.lastPick || 'days';
+        }
+        if (W.mode === w) { W.mode = null; changed(); return; }                 // tap again: no date
+        W.mode = w;
+        if (W.howLong === 'keep') { W.howLong = 'once'; W.keepUntil = ''; }
+        if (w === 'dates' && !W.dates.length) W.howLong = 'once';                    // dates: just those days, unless For says more
+        if (w === 'dates') W.view = W.view || today0();
+        changed();
+      });
+    });
+    // Days | Dates switch under "Pick Day / Date"
+    Array.prototype.forEach.call(document.querySelectorAll('#pick-kind .pk'), function (b) {
+      b.addEventListener('click', function () {
+        var k = b.dataset.k;
+        if (W.mode === k) return;
+        W.mode = k; W.lastPick = k;
+        if (W.howLong === 'keep') { W.howLong = 'once'; W.keepUntil = ''; }
+        if (k === 'dates' && !W.dates.length) W.howLong = 'once';
+        if (k === 'dates') W.view = W.view || today0();
+        changed();
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('#when-days .rd'), function (b) {
+      b.addEventListener('click', function () {
+        var d = Number(b.dataset.d), i = W.days.indexOf(d);
+        if (i >= 0) W.days.splice(i, 1); else W.days.push(d);
+        changed();
+      });
+    });
+    document.getElementById('wcal-grid').addEventListener('click', function (e) {
+      var b = e.target.closest('.wcal-day'); if (!b || b.disabled) return;
+      var k = b.dataset.iso, i = W.dates.indexOf(k);
+      if (i >= 0) W.dates.splice(i, 1); else W.dates.push(k);
+      if (dayOf(k).getDate() >= 29) W.ackShort = false;
+      changed();
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.wcal-nav'), function (b) {
+      b.addEventListener('click', function () { var v = W.view || today0(); W.view = new Date(v.getFullYear(), v.getMonth() + Number(b.dataset.step), 1); drawWhenCal(); });
+    });
+    document.getElementById('repeat-until').addEventListener('change', function () {
+      W.howLong = this.value; if (W.howLong !== 'keep') W.keepUntil = '';
+      W._onceChosen = W.howLong === 'once';
+      changed();
+    });
+    document.getElementById('sm-keep').addEventListener('click', function () { W.ackShort = true; changed(); });
+    document.getElementById('sm-change').addEventListener('click', function () {
+      W.dates = W.dates.filter(function (k) { return dayOf(k).getDate() < 29; });
+      W.ackShort = true; changed();
+    });
+    // a time without a day means today
+    f.time.addEventListener('input', function () { if (f.time.value && !W.mode) { W.mode = 'today'; changed(); } });
+  }
+  function markRepeat() { whenDraw(); }
+
+  /** Breaks and holidays need a saved task: in "Add task" the task is saved first, and the form stays open as "Edit task". */
+  function ensureSaved() {
+    if (editMode !== 'add') return true;
+    var f = editDlg.querySelector('form');
+    if (!f.title.value.trim()) { f.title.focus(); showReply('First give the task a name.', 'error'); return false; }
+    var pt = whenPatch(f, { title: f.title.value, time: f.time.value, end: f.end.value, description: f.note.value, remind: f.remind.value, alarm: f.alarm.checked });
+    var res = runManual({ type: 'add', patch: pt });
+    if (!res || !res.changedId) return false;
+    editId = res.changedId; editMode = 'edit';
+    editDlg.querySelector('#edit-title').textContent = 'Edit task';
+    return true;
+  }
+  /** The "+ Add task" form: the same form, empty. */
+  function openAdd() {
+    if (!editDlg) return;
+    editId = null; editMode = 'add';
+    var f = editDlg.querySelector('form');
+    f.reset();
+    // the date / time pickers keep their value in hidden fields, which a form reset leaves alone
+    f.date.value = ''; f.time.value = ''; f.end.value = '';
+    f.repeat.value = 'none'; f.remind.value = 'default'; f.alarm.checked = false;
+    whenReset(); whenDraw();
+    syncTimePreset(f);
+    editDlg.querySelector('#edit-title').textContent = 'Add task';
+    renderExtras();
+    editDlg.querySelector('.repeat-note').hidden = true;
+    if (wantListening) stopListening(true);
+    editDlg.showModal();
+    f.title.focus();
+  }
+  var addBtn = document.getElementById('add-btn');
+  if (addBtn) addBtn.addEventListener('click', openAdd);
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function openEdit(id, focusField) {
+    var t = store.get(id);
+    if (!t || !editDlg) return;
+    editId = id; editMode = 'edit';
+    editDlg.querySelector('#edit-title').textContent = 'Edit task';
+    var f = editDlg.querySelector('form');
+    f.title.value = t.title;
+    var d = t.due ? new Date(t.due) : null;
+    f.date.value = d ? d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) : '';
+    f.time.value = d && t.dueHasTime ? pad2(d.getHours()) + ':' + pad2(d.getMinutes()) : '';
+    var e = t.dueEnd && t.dueHasTime ? new Date(t.dueEnd) : null;
+    f.end.value = e ? pad2(e.getHours()) + ':' + pad2(e.getMinutes()) : '';
+    f.note.value = t.description || '';
+    whenLoad(t); whenDraw();
+    f.remind.value = t.noRemind ? 'off' : typeof t.remindBefore === 'number' && f.remind.querySelector('option[value="' + t.remindBefore + '"]') ? String(t.remindBefore) : 'default';
+    f.alarm.checked = !!t.alarm;
+    syncTimePreset(f);
+    editDlg.querySelector('.repeat-note').hidden = !t.repeat;
+    renderExtras();
+    if (wantListening) stopListening(true);
+    editDlg.showModal();
+    if (focusField === 'date') { var wcOn = document.querySelector('#when-chips .wc.on') || document.querySelector('#when-chips .wc'); wcOn.focus(); } else { f.title.focus(); f.title.select(); }
+  }
+  /* the form's menus: quick dates (Today / Tomorrow / Next week / No date) and time presets */
+  function isoDay(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function markQuickDate(f) {
+    var today = new Date();
+    Array.prototype.forEach.call(f.querySelectorAll('.qd'), function (b) {
+      var v = b.dataset.days, on;
+      if (v === 'none') on = !f.date.value;
+      else { var d = new Date(today); d.setDate(d.getDate() + Number(v)); on = f.date.value === isoDay(d); }
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  function syncTimePreset(f) {
+    if (!f.timePreset) return;                       // (the time menu was removed: From / To only)
+    var v = f.time.value, opt = v && f.timePreset.querySelector('option[value="' + v + '"]');
+    f.timePreset.value = !v ? '' : opt ? v : 'custom';
+  }
+  if (editDlg) {
+    var ef = editDlg.querySelector('form');
+    whenInit();
+    ef.time.addEventListener('input', function () { renderExtras(); });
+    ef.end.addEventListener('input', function () { renderExtras(); });
+    ef.time.addEventListener('input', function () { syncTimePreset(ef); });
+  }
+  /* breaks, days off and holidays in the Edit form: applied at once (and "undo" works on them) */
+  function renderExtras() {
+    var t = editId && store.get(editId);
+    var bb = document.getElementById('breaks-box'), rb = document.getElementById('routine-box'), hint = document.getElementById('extras-hint');
+    if (!bb) return;
+    var fm = editDlg.querySelector('form');
+    // always there; until they can be used they say what to set first
+    // breaks: for a long, repeating schedule (4 hours or more, like a work day); days off: for any repeat
+    var mins = function (v) { var m = /^(\d{1,2}):(\d{2})/.exec(v || ''); return m ? +m[1] * 60 + +m[2] : null; };
+    var a0 = mins(fm.time.value), b0 = mins(fm.end.value);
+    var span = a0 != null && b0 != null ? (b0 - a0 + 1440) % 1440 : 0;
+    var hasBreaks = !!(t && store.all().some(function (k) { return k.parentId === t.id; }));
+    var canBreak = span >= 240 && fm.repeat.value !== 'none';
+    // days off & holidays: only for a long schedule. Every day / working days always; picked days when there
+    // are 3+ a week or it runs always / all year; a range of a week or more. Not for a few dates or "this month" twice a week.
+    var rv = whenRepeat(), longRun = W.howLong === 'always' || W.howLong === 'year' || W.howLong === 'keep';
+    var canOff = ((rv === 'daily' || rv === 'weekdays') && W.howLong !== 'once') ||
+      (rv === 'days' && (W.days.length >= 3 || longRun)) || (rv === 'monthdays' && longRun) || (rv === 'keep' && W.mode === 'keep');
+    var hasOff = !!(t && ((t.skipDates || []).length || (t.offDays || []).length || (t.offNth || []).length));
+    // weekday "days off" only for every day / working days (with picked days you just leave that day out)
+    var weekOff = rv === 'daily' || rv === 'weekdays' || !!(t && ((t.offDays || []).length || (t.offNth || []).length));
+    document.getElementById('off-days-fld').hidden = !weekOff;
+    document.getElementById('routine-title').textContent = weekOff ? 'Days off & holidays' : 'Holidays';
+    bb.hidden = !(canBreak || hasBreaks); rb.hidden = !(canOff || hasOff); hint.hidden = true;
+    bb.classList.toggle('needs', !canBreak); rb.classList.remove('needs');
+    document.getElementById('breaks-need').hidden = canBreak;
+    document.getElementById('off-need').hidden = true;
+    if (!t) {
+      document.getElementById('breaks-list').innerHTML = ''; document.getElementById('holiday-list').innerHTML = '';
+      renderOffDays(null);
+      updateSummaries(); return;
+    }
+    var bl = document.getElementById('breaks-list'); bl.innerHTML = '';
+    store.all().filter(function (k) { return k.parentId === t.id; }).sort(function (a, b) { return a.due < b.due ? -1 : 1; }).forEach(function (k) {
+      var li = document.createElement('li');
+      li.innerHTML = '<span></span><button type="button" class="mini-x">✕</button>';
+      li.firstChild.textContent = k.title + ' · ' + clock(k);
+      li.lastChild.setAttribute('aria-label', 'Remove ' + k.title);
+      li.lastChild.addEventListener('click', function () { runManual({ type: 'removeBreak', id: k.id }); renderExtras(); });
+      bl.appendChild(li);
+    });
+    renderOffDays(t);
+    var hl = document.getElementById('holiday-list'); hl.innerHTML = '';
+    (t.skipDates || []).slice().sort().forEach(function (key) {
+      var p = key.split('-'), d = new Date(+p[0], +p[1] - 1, +p[2]);
+      var li = document.createElement('li');
+      li.innerHTML = '<span></span><button type="button" class="mini-x">✕</button>';
+      li.firstChild.textContent = d.toLocaleDateString(locale(), { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+      li.lastChild.setAttribute('aria-label', 'Remove holiday ' + li.firstChild.textContent);
+      li.lastChild.addEventListener('click', function () { runManual({ type: 'removeHoliday', id: t.id, date: key }); renderExtras(); });
+      hl.appendChild(li);
+    });
+    updateSummaries();
+  }
+
+  /* days off: tap the days (Mon ... Sun); each is "Every week", or tap which weeks of the month (1st - 4th) */
+  var WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  function offRuleOf(t) {
+    var map = {};   // weekday -> 'every' or [weeks]
+    (t.offDays || []).forEach(function (d) { map[d] = 'every'; });
+    (t.offNth || []).forEach(function (r) { if (map[r.wd] !== 'every') map[r.wd] = (map[r.wd] || []).concat(r.n); });
+    return map;
+  }
+  function saveOffRule(map) {
+    var rule = { days: [], nth: [] };
+    Object.keys(map).forEach(function (k) {
+      var wd = Number(k), v = map[k];
+      if (v === 'every') rule.days.push(wd); else if (v && v.length) rule.nth.push({ n: v.slice().sort(), wd: wd });
+    });
+    if (!ensureSaved()) return;
+    runManual({ type: 'offRule', id: editId, days: rule.days, nth: rule.nth });
+    renderOffDays(store.get(editId));
+    updateSummaries();
+  }
+  function renderOffDays(t) {
+    var chips = document.getElementById('off-days'), weeks = document.getElementById('off-weeks');
+    if (!chips) return;
+    var map = t ? offRuleOf(t) : {};
+    chips.innerHTML = ''; weeks.innerHTML = '';
+    [1, 2, 3, 4, 5, 6, 0].forEach(function (wd) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'day-chip'; b.textContent = WEEKDAY_NAMES[wd].slice(0, 3);
+      b.setAttribute('aria-pressed', map[wd] ? 'true' : 'false'); b.setAttribute('aria-label', WEEKDAY_NAMES[wd] + ' off');
+      b.addEventListener('click', function () { if (map[wd]) delete map[wd]; else map[wd] = 'every'; saveOffRule(map); });
+      chips.appendChild(b);
+    });
+    // for each day off: Every week, or 1st / 2nd / 3rd / 4th
+    Object.keys(map).map(Number).sort(function (a, b) { return (a || 7) - (b || 7); }).forEach(function (wd) {
+      var row = document.createElement('div'); row.className = 'week-row';
+      var name = document.createElement('span'); name.className = 'week-day'; name.textContent = WEEKDAY_NAMES[wd];
+      row.appendChild(name);
+      [['every', 'Every week'], [1, '1st'], [2, '2nd'], [3, '3rd'], [4, '4th']].forEach(function (w) {
+        var on = w[0] === 'every' ? map[wd] === 'every' : Array.isArray(map[wd]) && map[wd].indexOf(w[0]) >= 0;
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'week-chip'; b.textContent = w[1]; b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        b.setAttribute('aria-label', WEEKDAY_NAMES[wd] + ': ' + w[1]);
+        b.addEventListener('click', function () {
+          if (w[0] === 'every') map[wd] = 'every';
+          else {
+            var list = Array.isArray(map[wd]) ? map[wd].slice() : [];
+            var i = list.indexOf(w[0]);
+            if (i >= 0) list.splice(i, 1); else list.push(w[0]);
+            map[wd] = list.length ? list : 'every';
+          }
+          saveOffRule(map);
+        });
+        row.appendChild(b);
+      });
+      weeks.appendChild(row);
+    });
+  }
+  /* the short summaries on the folded sections: "Every day · 30 min before", "2 breaks", "Sun + 2nd & 4th Sat · 1 holiday" */
+  function updateSummaries() {
+    if (!editDlg) return;
+    var f = editDlg.querySelector('form'), t = editId && store.get(editId);
+    markRepeat(f);
+    var kids = t ? store.all().filter(function (k) { return k.parentId === t.id; }).length : 0;
+    document.getElementById('sum-breaks').textContent = kids ? (kids === 1 ? '1 break' : kids + ' breaks') : 'None';
+    var hol = t ? (t.skipDates || []).length : 0, offTxt = '';
+    if (t) {
+      var ord = function (n) { return n === -1 ? 'last' : n + (['th', 'st', 'nd', 'rd'][n] || 'th'); };
+      offTxt = (t.offDays || []).map(function (d) { return WEEKDAY_NAMES[d].slice(0, 3); })
+        .concat((t.offNth || []).map(function (r) { return r.n.map(ord).join(' & ') + ' ' + WEEKDAY_NAMES[r.wd].slice(0, 3); })).join(', ');
+    }
+    document.getElementById('sum-off').textContent = (offTxt || 'None') + (hol ? ' · ' + hol + (hol === 1 ? ' holiday' : ' holidays') : '');
+    document.getElementById('sum-note').textContent = f.note.value ? f.note.value.slice(0, 40) + (f.note.value.length > 40 ? '…' : '') : 'None';
+  }
+
+  (function () {
+    var kindSel = document.getElementById('break-kind');
+    if (!kindSel) return;
+    var nameIn = document.getElementById('break-name'), st = document.getElementById('break-start'), en = document.getElementById('break-end');
+    var DEFAULTS = { 'Lunch break': ['13:00', '13:30'], 'Tea break': ['16:00', '16:15'], 'Break': ['11:00', '11:15'] };
+    kindSel.addEventListener('change', function () {
+      nameIn.hidden = kindSel.value !== 'custom';
+      if (DEFAULTS[kindSel.value]) { st.value = DEFAULTS[kindSel.value][0]; en.value = DEFAULTS[kindSel.value][1]; }
+      if (!nameIn.hidden) nameIn.focus();
+    });
+    document.getElementById('break-add').addEventListener('click', function () {
+      var title = kindSel.value === 'custom' ? (nameIn.value.trim() || 'Break') : kindSel.value;
+      if (!ensureSaved()) return;
+      runManual({ type: 'addBreak', id: editId, title: title, start: st.value, end: en.value });
+      renderExtras();
+    });
+
+    ['repeat', 'remind', 'alarm', 'note'].forEach(function (n) {
+      var el = editDlg && editDlg.querySelector('form')[n];
+      if (el) el.addEventListener(n === 'note' ? 'input' : 'change', updateSummaries);
+    });
+    // type the holidays: "25 to 31 dec", "1 jan", "26, 27 jan" (read like voice); Enter adds them
+    var ht = document.getElementById('holiday-text');
+    if (ht) ht.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter') return;
+      e.preventDefault(); e.stopPropagation();
+      var v = ht.value.trim().replace(/[–—]/g, ' to ').replace(/\s+-\s+|(\d)\s*-\s*(\d)/g, function (m0, a, b) { return a ? a + ' to ' + b : ' to '; });
+      if (!v) return;
+      if (!ensureSaved()) return;
+      var task = store.get(editId);
+      var res = assistant.handle('holiday ' + v + ' for ' + task.title);
+      if (!/^Done/.test(res.say)) res = assistant.handle('holiday on ' + v + ' for ' + task.title);
+      lastResult = { changedId: res.changedId || null, highlightIds: res.highlightIds || [] };
+      showReply(res.say, res.kind); addLog('holiday ' + v, res.say); render();
+      if (/^Done/.test(res.say)) ht.value = '';
+      renderExtras();
+    });
+    document.getElementById('holiday-add').addEventListener('click', function () {
+      var v = document.getElementById('holiday-date').value;
+      if (!v) { document.getElementById('holiday-date').focus(); return; }
+      if (!ensureSaved()) return;
+      // one day, several days, or a range (1st to 10th): each day becomes a holiday
+      var hd = document.getElementById('holiday-date'), ds = (hd.dataset.dates || '').split(',').filter(Boolean), days = [v];
+      if (hd.dataset.mode === 'dates' && ds.length) days = ds;
+      if (hd.dataset.mode === 'range' && ds.length === 2) {
+        days = [];
+        for (var cur = new Date(ds[0] + 'T00:00'), endD = new Date(ds[1] + 'T00:00'); cur <= endD && days.length < 62; cur.setDate(cur.getDate() + 1)) days.push(isoDay(cur));
+      }
+      days.forEach(function (day) { runManual({ type: 'addHoliday', id: editId, date: day }); });
+      if (days.length > 1) showReply('Added ' + days.length + ' holidays to "' + (store.get(editId) || {}).title + '".', 'success');
+      if (VT.pickers) VT.pickers.setMulti(hd, 'one');
+      hd.value = '';
+      renderExtras();
+    });
+  })();
+
+  if (editDlg) {
+    var cancelB = document.getElementById('edit-cancel'), closeB = document.getElementById('edit-close');
+    if (cancelB) cancelB.addEventListener('click', function () { editDlg.close(); });
+    if (closeB) closeB.addEventListener('click', function () { editDlg.close(); });
+    editDlg.querySelector('form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var f = e.target;
+      editDlg.close();
+      var patch = whenPatch(f, { title: f.title.value, time: f.time.value, end: f.end.value, description: f.note.value, remind: f.remind.value, alarm: f.alarm.checked });
+      runManual(editMode === 'add' ? { type: 'add', patch: patch } : { type: 'edit', id: editId, patch: patch });
+    });
+  }
+
+  var quickAdd = document.getElementById('quick-add'), quickBox = document.getElementById('quick-add-box');
+  if (quickAdd) quickAdd.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var v = quickBox.value.trim();
+    if (!v) return;
+    quickBox.value = '';
+    // it is a new task: "add" in front unless it already says it
+    var t = nlu.fixTypos(v);
+    onFinalSpeech(/^(?:add|create|new|make|remind)\b/i.test(t) ? t : 'add ' + t);
+    quickBox.focus();
+  });
+  /* theme: Auto (follows the computer) -> Light -> Dark, remembered in this browser */
+  var themeBtn = document.getElementById('theme-btn');
+  function themeNow() { try { var t = localStorage.getItem('voice-todo.theme'); return t === 'dark' || t === 'light' ? t : 'auto'; } catch (e) { return 'auto'; } }
+  function applyTheme(t) {
+    if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t);
+    try { if (t === 'auto') localStorage.removeItem('voice-todo.theme'); else localStorage.setItem('voice-todo.theme', t); } catch (e) { /* not saved */ }
+    if (themeBtn) {
+      themeBtn.dataset.mode = t;
+      var label = t === 'auto' ? 'Theme: Auto (follows your computer)' : t === 'light' ? 'Theme: Light' : 'Theme: Dark';
+      themeBtn.title = label + ' · click to change'; themeBtn.setAttribute('aria-label', label);
+    }
+  }
+  if (themeBtn) {
+    applyTheme(themeNow());
+    themeBtn.addEventListener('click', function () { var t = themeNow(); applyTheme(t === 'auto' ? 'light' : t === 'light' ? 'dark' : 'auto'); });
+  }
+
+  /* the language dropdown */
+  var langBtn = document.getElementById('lang-btn'), langMenu = document.getElementById('lang-switch');
+  function closeLangMenu(focusBtn) { if (!langMenu || langMenu.hidden) return; langMenu.hidden = true; langBtn.setAttribute('aria-expanded', 'false'); if (focusBtn) langBtn.focus(); }
+  if (langBtn && langMenu) {
+    langBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      langMenu.hidden = !langMenu.hidden;
+      langBtn.setAttribute('aria-expanded', langMenu.hidden ? 'false' : 'true');
+      if (!langMenu.hidden) { var sel = langMenu.querySelector('[aria-pressed="true"]') || langMenu.querySelector('button'); sel.focus(); }
+    });
+    Array.prototype.forEach.call(langMenu.querySelectorAll('button'), function (b) { b.addEventListener('click', function () { closeLangMenu(false); }); });
+    langMenu.addEventListener('keydown', function (e) {
+      var items = Array.prototype.slice.call(langMenu.querySelectorAll('button')), i = items.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); closeLangMenu(true); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+    });
+    document.addEventListener('click', function (e) { if (!langMenu.contains(e.target) && e.target !== langBtn) closeLangMenu(false); });
+  }
+
+  var undoBtn = document.getElementById('undo-btn');
+  if (undoBtn) undoBtn.addEventListener('click', function () { onFinalSpeech('undo'); });
+  var clearBtn = document.getElementById('search-clear');
+  if (clearBtn) clearBtn.addEventListener('click', function () { onFinalSpeech('clear search'); });
+  var remindBtn = document.getElementById('remind-btn'), remindMenu = document.getElementById('remind-menu');
+  var PREF_KEYS = ['reminders', 'breakReminders', 'holidayReminders', 'morningBrief'];
+  function updateRemindBtn() {
+    if (!remindBtn) return;
+    var p = assistant.prefs(), any = PREF_KEYS.some(function (k) { return p[k]; });
+    remindBtn.setAttribute('aria-pressed', any ? 'true' : 'false');
+    remindBtn.title = any ? 'Reminders' : 'Reminders are off';
+    if (remindMenu) {
+      PREF_KEYS.forEach(function (k) { var c = remindMenu.querySelector('input[name="' + k + '"]'); if (c) c.checked = !!p[k]; });
+      var sel = remindMenu.querySelector('select[name="remindBefore"]'); if (sel) sel.value = String(p.remindBefore);
+    }
+  }
+  if (remindBtn && remindMenu) {
+    remindBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      remindMenu.hidden = !remindMenu.hidden;
+      remindBtn.setAttribute('aria-expanded', remindMenu.hidden ? 'false' : 'true');
+      updateRemindBtn();
+      if (!remindMenu.hidden) { var first = remindMenu.querySelector('input'); if (first) first.focus(); }
+    });
+    PREF_KEYS.forEach(function (k) {
+      var c = remindMenu.querySelector('input[name="' + k + '"]');
+      if (c) c.addEventListener('change', function () { var res = assistant.setPref(k, c.checked); showReply(res.say, res.kind); addLog('✋', res.say); updateRemindBtn(); });
+    });
+    var leadSel = remindMenu.querySelector('select[name="remindBefore"]');
+    if (leadSel) leadSel.addEventListener('change', function () { var res = assistant.setPref('remindBefore', leadSel.value); showReply(res.say, res.kind); updateRemindBtn(); });
+    document.addEventListener('click', function (e) { if (!remindMenu.hidden && !remindMenu.contains(e.target) && e.target !== remindBtn) { remindMenu.hidden = true; remindBtn.setAttribute('aria-expanded', 'false'); } });
+    remindMenu.addEventListener('keydown', function (e) { if (e.key === 'Escape') { remindMenu.hidden = true; remindBtn.setAttribute('aria-expanded', 'false'); remindBtn.focus(); } });
+    updateRemindBtn();
+  }
+  // ← / → (and Home / End) move between the To do / Missed / Completed tabs
+  ui.tabs.forEach(function (tab, i) {
+    tab.addEventListener('keydown', function (e) {
+      var k = e.key, n = ui.tabs.length, to = null;
+      if (k === 'ArrowRight') to = (i + 1) % n; else if (k === 'ArrowLeft') to = (i - 1 + n) % n; else if (k === 'Home') to = 0; else if (k === 'End') to = n - 1;
+      if (to === null) return;
+      e.preventDefault();
+      activeTab = ui.tabs[to].dataset.tab; render(); ui.tabs[to].focus();
+    });
+  });
+
+  /* ---------- typing instead of speaking ---------- */
+
+  var typeForm = document.getElementById('type-form'), typeBox = document.getElementById('type-box');
+
+  /* suggestions while typing: commands, and your own task names after "delete", "mark", "find"… */
+  var suggestBox = document.getElementById('type-suggest'), suggestions = [], suggestAt = -1;
+  var COMMANDS = [
+    'add ', 'add … tomorrow at 9 am', 'add … every day at 7 am', 'add … before monday',
+    'delete ', 'mark … as done', 'mark … as not done', 'rename … to …', 'move … to tomorrow',
+    'find ', 'find tasks for tomorrow', "find today's tasks", 'find late tasks', 'find completed tasks',
+    "what's next?", 'what should i do today?', 'plan tomorrow', 'when am i free today?', 'which time is good for …',
+    'show my tasks', 'show missed tasks', 'show completed tasks', 'clear search', 'undo',
+    'how am i doing?', 'any clashes?', 'stop reminders', 'turn on reminders', 'remind me 30 minutes before',
+    'holiday on … ', 'every sunday off', 'when is my next holiday?', 'help'
+  ];
+  var TASK_VERBS = /^(delete|remove|mark|complete|finish|done with|reopen|rename|move|edit|change|update|find|search for|search|where is|did i)\s+(.*)$/i;
+  function buildSuggestions(text) {
+    var t = text.toLowerCase().replace(/\s+/g, ' ');
+    if (!t.trim()) return [];
+    var out = [];
+    var m = t.match(TASK_VERBS);
+    if (m) {
+      // "delete g" -> "delete Gym", "mark mi" -> "mark Buy milk as done"
+      var verb = m[1], rest = m[2].trim();
+      var tasks = store.ordered(new Date()).filter(function (x) { return /^(?:reopen|mark)$/.test(verb) || !x.completed; });
+      tasks.filter(function (x) { return !rest || x.title.toLowerCase().indexOf(rest) >= 0 || x.title.toLowerCase().split(' ').some(function (w) { return w.indexOf(rest) === 0; }); })
+        .slice(0, 5).forEach(function (x) {
+          var name = x.title.toLowerCase();
+          out.push(verb === 'mark' ? 'mark ' + name + (x.completed ? ' as not done' : ' as done')
+            : verb === 'rename' ? 'rename ' + name + ' to '
+            : verb === 'move' ? 'move ' + name + ' to tomorrow'
+            : verb === 'did i' ? 'did i ' + name + '?'
+            : verb + ' ' + name);
+        });
+    }
+    COMMANDS.forEach(function (c) { if (out.length < 6 && c.indexOf(t) === 0 && c !== t) out.push(c); });
+    if (out.length < 3) COMMANDS.forEach(function (c) { if (out.length < 6 && c.indexOf(t) > 0 && out.indexOf(c) < 0 && t.length >= 3) out.push(c); });
+    return out.slice(0, 6);
+  }
+  function showSuggestions() {
+    if (!suggestBox) return;
+    suggestions = buildSuggestions(typeBox.value);
+    suggestAt = -1;
+    suggestBox.innerHTML = '';
+    suggestions.forEach(function (s, i) {
+      var li = document.createElement('li');
+      li.id = 'sugg-' + i; li.setAttribute('role', 'option'); li.textContent = s;
+      li.addEventListener('mousedown', function (e) { e.preventDefault(); acceptSuggestion(i, true); });
+      suggestBox.appendChild(li);
+    });
+    suggestBox.hidden = !suggestions.length;
+    typeBox.setAttribute('aria-expanded', suggestions.length ? 'true' : 'false');
+  }
+  function hideSuggestions() { if (suggestBox) { suggestBox.hidden = true; typeBox.setAttribute('aria-expanded', 'false'); typeBox.removeAttribute('aria-activedescendant'); } suggestAt = -1; }
+  function highlightSuggestion(i) {
+    suggestAt = i;
+    Array.prototype.forEach.call(suggestBox.children, function (li, j) { li.setAttribute('aria-selected', j === i ? 'true' : 'false'); });
+    if (i >= 0) typeBox.setAttribute('aria-activedescendant', 'sugg-' + i); else typeBox.removeAttribute('aria-activedescendant');
+  }
+  /** Puts a suggestion in the box; one without "…" or a trailing space can be sent right away. */
+  function acceptSuggestion(i, clicked) {
+    var s = suggestions[i];
+    if (!s) return;
+    var blank = s.indexOf('…');
+    typeBox.value = blank >= 0 ? s.slice(0, blank) : s;
+    typeBox.focus();
+    if (blank >= 0) typeBox.setSelectionRange(blank, blank);
+    hideSuggestions();
+    if (clicked && blank < 0 && !/ $/.test(s)) typeForm.requestSubmit();
+    else showSuggestions();
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('#chat-starters .starter'), function (st) {
+    st.addEventListener('click', function () { typeBox.value = st.textContent; typeForm.requestSubmit ? typeForm.requestSubmit() : typeForm.dispatchEvent(new Event('submit', { cancelable: true })); });
+  });
+  if (typeBox) {
+    typeBox.addEventListener('input', showSuggestions);
+    typeBox.addEventListener('blur', function () { setTimeout(hideSuggestions, 150); });
+    typeBox.addEventListener('keydown', function (e) {
+      if (!suggestBox || suggestBox.hidden) return;
+      if (e.key === 'ArrowDown') { e.preventDefault(); highlightSuggestion((suggestAt + 1) % suggestions.length); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); highlightSuggestion((suggestAt - 1 + suggestions.length) % suggestions.length); }
+      else if (e.key === 'Tab' && suggestions.length) { e.preventDefault(); acceptSuggestion(suggestAt >= 0 ? suggestAt : 0, false); }
+      else if (e.key === 'Enter' && suggestAt >= 0) { e.preventDefault(); acceptSuggestion(suggestAt, true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); hideSuggestions(); }
+    });
+  }
+
+  if (typeForm) {
+    typeForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      hideSuggestions();
+      var text = typeBox.value.trim();
+      if (!text) return;
+      typeBox.value = '';
+      onFinalSpeech(nlu.fixTypos(text));   // spelling mistakes fixed, then understood exactly like speech
+      typeBox.focus();
+    });
+  }
 
   function fmtStamp(iso) {
     var d = new Date(iso);
@@ -645,12 +1415,30 @@
     if (lastResult.changedId === task.id) li.classList.add('flash');
 
     var num = document.createElement('span'); num.className = 'num'; num.textContent = number; num.title = 'Say “task number ' + number + '”';
-    var check = document.createElement('span'); check.className = 'check'; check.innerHTML = ICON_CHECK;
+    var check = document.createElement('button');
+    check.type = 'button'; check.className = 'check';
+    // the tile shows what kind of task it is; hover (or done) shows the tick
+    var KIND_ICON = {
+      repeat: '<path d="M17 3l3 3-3 3"/><path d="M4 11V9a3 3 0 0 1 3-3h13"/><path d="M7 21l-3-3 3-3"/><path d="M20 13v2a3 3 0 0 1-3 3H4"/>',
+      time: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+      date: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+      goal: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
+      none: '<path d="M4 13l2.5-7.5h11L20 13v5.5H4z"/><path d="M4 13h4.5l1 2h5l1-2H20"/>'
+    };
+    var kind = task.repeat ? 'repeat' : task.goal ? 'goal' : task.due && task.dueHasTime ? 'time' : task.due ? 'date' : 'none';
+    check.innerHTML = '<svg class="kind" viewBox="0 0 24 24" aria-hidden="true">' + KIND_ICON[kind] + '</svg>' + ICON_CHECK.replace('<svg ', '<svg class="tick" ');
+    check.setAttribute('aria-label', (task.completed ? 'Mark not done: ' : 'Mark done: ') + task.title);
+    check.title = task.completed ? 'Mark as not done' : 'Mark as done';
+    check.addEventListener('click', function () { runManual({ type: 'toggle', id: task.id }); });
     var body = document.createElement('div'); body.className = 'body';
 
     // title + badges (Routine / Goal / Deadline / Today / Overdue)
     var head = document.createElement('div'); head.className = 'head';
     var h = document.createElement('p'); h.className = 'title'; h.textContent = task.title;
+    h.tabIndex = 0; h.setAttribute('role', 'button'); h.title = 'Click to rename';
+    h.setAttribute('aria-label', 'Rename ' + task.title);
+    h.addEventListener('click', function () { renameInline(h, task); });
+    h.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); renameInline(h, task); } });
     var badges = document.createElement('div'); badges.className = 'badges';
     function badge(key, cls) { var b = document.createElement('span'); b.className = 'badge ' + cls; b.textContent = L(key); badges.appendChild(b); }
     var state = '';
@@ -666,10 +1454,37 @@
     if (task.missed && !task.completed) badge('badge_missed', 'overdue');
     else if (state === 'overdue') badge('badge_late', 'overdue');
     else if (state === 'today') badge('badge_today', 'today');
-    if (missedN && !task.completed) { var mb = document.createElement('span'); mb.className = 'badge overdue'; mb.textContent = L('badge_missed') + ' ' + missedN; badges.appendChild(mb); }
+    if (missedN && !task.completed) { var mb = document.createElement('span'); mb.className = 'badge overdue'; mb.textContent = missedN + (missedN === 1 ? ' missed day' : ' missed days'); badges.appendChild(mb); }
     if (task.completed && task.completedLate) badge('badge_doneLate', 'deadline');
-    head.appendChild(h); head.appendChild(badges);
+    // Edit / Delete by hand (mouse or keyboard)
+    var tools = document.createElement('div'); tools.className = 'tools';
+    var editB = document.createElement('button'); editB.type = 'button'; editB.className = 'tool'; editB.innerHTML = ICON_EDIT + '<span class="tl">Edit</span>';
+    editB.setAttribute('aria-label', 'Edit ' + task.title); editB.title = 'Edit';
+    editB.addEventListener('click', function () { openEdit(task.id); });
+    var delB = document.createElement('button'); delB.type = 'button'; delB.className = 'tool danger'; delB.innerHTML = ICON_TRASH + '<span class="tl">Delete</span>';
+    delB.setAttribute('aria-label', 'Delete ' + task.title); delB.title = 'Delete';
+    delB.addEventListener('click', function () { runManual({ type: 'delete', id: task.id }); });
+    var moreB = document.createElement('button'); moreB.type = 'button'; moreB.className = 'tool more';
+    moreB.innerHTML = '<span class="tl">' + (expanded.indexOf(task.id) >= 0 ? 'Hide details' : 'More details') + '</span>';
+    var isOpen = expanded.indexOf(task.id) >= 0;
+    moreB.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    moreB.setAttribute('aria-label', (isOpen ? 'Hide details of ' : 'Show details of ') + task.title); moreB.title = 'Details';
+    moreB.addEventListener('click', function () {
+      var i = expanded.indexOf(task.id);
+      if (i >= 0) expanded.splice(i, 1); else expanded.push(task.id);
+      render();
+      var again = document.querySelector('.task[data-id="' + task.id + '"] .tool.more'); if (again) again.focus();
+    });
+    tools.appendChild(editB); tools.appendChild(delB);
+    var side = document.createElement('div'); side.className = 'side';
+
+    head.appendChild(h); head.appendChild(side);
     body.appendChild(head);
+    // bottom line: time / repeat chips and More details on the left, Edit · Delete on the right
+    var chips = document.createElement('div'); chips.className = 'chips';
+    var foot = document.createElement('div'); foot.className = 'card-foot';
+    foot.appendChild(chips); foot.appendChild(tools);
+    body.appendChild(foot);
 
     // labelled rows
     var dl = document.createElement('dl'); dl.className = 'rows';
@@ -724,7 +1539,10 @@
       // regular days off ("Sun, 2nd & 4th Sat") and upcoming one-time holidays ("Dec 25, Jan 1")
       var off = (task.offDays || []).map(function (wd) { return dayName(wd); })
         .concat((task.offNth || []).map(function (r) { return r.n.map(ordinal).join(' & ') + ' ' + dayName(r.wd); }));
-      row('row_off', off.join(', '));
+      // days off as small chips: [Sun] [2nd & 4th Sat]
+      var offBox = document.createElement('span'); offBox.className = 'val-chips';
+      off.forEach(function (o) { var c = document.createElement('span'); c.className = 'val-chip'; c.textContent = o; offBox.appendChild(c); });
+      if (off.length) row('row_off', offBox);
       if (nextOff) row('row_nextOff', uiLang === 'en' ? cap(nextOff.label) : shortDate(nextOff.date) + ' (' + dayName(nextOff.date.getDay()) + ')', /^(?:today|tomorrow)/.test(nextOff.label) ? 'holiday' : '');
       var today0 = nlu.startOfDay(now);
       var hol = (task.skipDates || []).map(function (k) { var p = k.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); })
@@ -739,20 +1557,69 @@
     }
     if (task.missed && task.missedAt) row('row_missed', fmtStamp(task.missedAt), 'overdue');
     if (task.description) row('row_note', task.description);
-    body.appendChild(dl);
+    // click the "When" value to change the time
+    var whenDd = dl.querySelector('dd');
+    if (whenDd) { whenDd.classList.add('editable'); whenDd.title = 'Click to change the time'; whenDd.addEventListener('click', function () { openEdit(task.id, 'date'); }); }
+    var extendB = null;
+    if (task.missed && !task.completed) {
+      extendB = document.createElement('button'); extendB.type = 'button'; extendB.className = 'extend';
+      extendB.textContent = '+2 days to finish';
+      extendB.addEventListener('click', function () { runManual({ type: 'extend', id: task.id, days: 2 }); });
+    }
+    // the chips: when, repeat, breaks, note (the full rows open with ▾)
+    var chip = function (text, cls, title) { var c = document.createElement('span'); c.className = 'mchip ' + (cls || ''); c.textContent = text; if (title) c.title = title; chips.appendChild(c); };
+    var whenFirst = dl.querySelector('dd');
+    if (whenFirst) {
+      chip(whenFirst.textContent, 'when ' + (whenFirst.className.indexOf('overdue') >= 0 ? 'late' : whenFirst.className.indexOf('today') >= 0 ? 'today' : ''), 'Click to change the time');
+      // the time chip opens the form at the date (mouse or Enter)
+      var wc = chips.lastChild;
+      wc.tabIndex = 0; wc.setAttribute('role', 'button'); wc.setAttribute('aria-label', 'Change the time of ' + task.title);
+      wc.addEventListener('click', function () { openEdit(task.id, 'date'); });
+      wc.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); openEdit(task.id, 'date'); } });
+    }
+    // a holiday today: say so instead of the time
+    if (nextOff && /^today/.test(nextOff.label) && chips.lastChild) {
+      chips.lastChild.textContent = 'Holiday today' + (nextOff.reason && nextOff.reason !== 'holiday' ? ' (' + nextOff.reason + ')' : '');
+      chips.lastChild.className = 'mchip when holiday';
+    }
+    // breaks: "On lunch break · until 1:30 PM", then "Next: Tea break 4 PM", then "Breaks done for today"
+    var kids = store.all().filter(function (k) { return k.parentId === task.id; });
+    if (kids.length) {
+      var todayKids = task.completed || (nextOff && /^today/.test(nextOff.label)) ? [] : kids.map(function (k) {
+        var at = assistant.occurrenceOn ? assistant.occurrenceOn(k, now) : null;
+        return at ? { k: k, s: at.getTime(), e: at.getTime() + (k.dueEnd ? new Date(k.dueEnd) - new Date(k.due) : 15 * 60000) } : null;
+      }).filter(Boolean).sort(function (a, b) { return a.s - b.s; });
+      var nowMs = now.getTime(), on = todayKids.filter(function (x) { return x.s <= nowMs && nowMs < x.e; })[0];
+      var next = todayKids.filter(function (x) { return x.s > nowMs; })[0];
+      if (on) chip('On ' + on.k.title.toLowerCase() + ' · until ' + nlu.formatTime(new Date(on.e)), 'onbreak', 'Break now');
+      else if (next) chip('Next: ' + next.k.title + ' ' + nlu.formatTime(new Date(next.s)), '', 'Next break');
+      else if (todayKids.length) chip('Breaks done for today', '', 'Breaks');
+      else chip(kids.length === 1 ? '1 break' : kids.length + ' breaks', '', 'Breaks');
+    }
+    if (task.repeat && task.repeat !== 'dates' && task.repeatUntil && !task.completed) chip('Until ' + shortDate(task.repeatUntil), 'until', 'Last day it repeats');
+    if (task.description) chip('Note', 'note', task.description);
+    tools.insertBefore(moreB, tools.firstChild);
+    chips.appendChild(badges);   // status badges sit with the time chip, one row   // card actions at the bottom: More Details · Edit · Delete
+    var details = document.createElement('div'); details.className = 'details';
+    details.hidden = !isOpen;
+    details.appendChild(dl);
+    if (extendB) body.appendChild(extendB);
+    body.appendChild(details);
 
     var ts = document.createElement('p'); ts.className = 'stamp';
     ts.textContent = L('created') + ' ' + fmtStamp(task.createdAt) + (task.updatedAt !== task.createdAt ? ' · ' + L('updated') + ' ' + fmtStamp(task.updatedAt) : '') +
       (task.completed && task.completedAt ? ' · ' + L('done') + ' ' + fmtStamp(task.completedAt) : '');
-    body.appendChild(ts);
+    details.appendChild(ts);
     li.appendChild(num); li.appendChild(check); li.appendChild(body);
     return li;
   }
 
   function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
 
-  var activeTab = 'todo', lastFilterKey = '';
+  var activeTab = 'todo', lastFilterKey = '', expanded = [];
   function render() {
+    // renaming a task right now: don't redraw under the cursor (the list refreshes every 30 seconds)
+    if (document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('rename')) return;
     var now = new Date();
     var view = assistant.getView();
     var ordered = store.ordered(now);
@@ -787,12 +1654,22 @@
             var gh = document.createElement('li');
             gh.className = 'group-head'; gh.setAttribute('role', 'presentation');
             gh.innerHTML = '<span></span><span class="n"></span>';
-            gh.firstChild.textContent = L('grp_' + g);
+            var dd0 = new Date(now); if (g === 'tomorrow') dd0.setDate(dd0.getDate() + 1);
+            gh.firstChild.textContent = L('grp_' + g) + (g === 'today' || g === 'tomorrow' ? ' · ' + dd0.toLocaleDateString(locale(), { weekday: 'short', month: 'short', day: 'numeric' }) : '');
+            gh.classList.add('g-' + g);
             gh.lastChild.textContent = '· ' + tasks.filter(function (x) { return store.groupOf(x, now) === g; }).length;
             list.appendChild(gh);
           }
         }
-        list.appendChild(taskItem(t, numberOf[t.id], now));
+        var item = taskItem(t, numberOf[t.id], now);
+        item.classList.add('g-' + (grouped ? store.groupOf(t, now) : t.completed ? 'done' : 'missed'));
+        if (grouped) {
+          // the section name on the card itself, so cards can sit side by side
+          var gt = document.createElement('span'); gt.className = 'grp-tag';
+          gt.textContent = L('grp_' + store.groupOf(t, now));
+          item.appendChild(gt);
+        }
+        list.appendChild(item);
       });
     }
     fill(ui.pendingList, pending, true);
@@ -823,6 +1700,22 @@
       ui.searchBanner.hidden = false;
     } else ui.searchBanner.hidden = true;
 
+    // header: "Friday, December 5" and "2 of 5 done today"
+    var bd = document.getElementById('board-date');
+    if (bd) bd.textContent = now.toLocaleDateString(locale(), { weekday: 'long', month: 'long', day: 'numeric' });
+    var day0p = nlu.startOfDay(now).getTime();
+    var dueToday = store.ordered(now).filter(function (t) { return t.due && (store.groupOf(t, now) === 'today' || store.groupOf(t, now) === 'late'); });
+    var doneToday = store.all().filter(function (t) {
+      if (t.parentId) return false;
+      var at = t.completed && t.completedAt ? new Date(t.completedAt).getTime() : t.lastDoneAt ? new Date(t.lastDoneAt).getTime() : 0;
+      return at >= day0p;
+    });
+    var totalToday = dueToday.length + doneToday.length, prog = document.getElementById('today-progress');
+    if (prog) {
+      prog.hidden = !totalToday;
+      document.getElementById('today-bar').style.width = (totalToday ? Math.round(doneToday.length / totalToday * 100) : 0) + '%';
+      document.getElementById('today-text').textContent = doneToday.length + ' of ' + totalToday + ' done today';
+    }
     var all = store.ordered(now);   // breaks are counted with their task
     var today = nlu.startOfDay(now).getTime();
     var open = all.filter(function (t) { return !t.completed && !t.missed; });
@@ -844,13 +1737,13 @@
     if (waveRunning) return;
     waveRunning = true;
     var canvas = ui.wave, ctx = canvas.getContext('2d');
-    var bars = 32, t0 = performance.now();
+    var bars = 18, t0 = performance.now();
     function frame(t) {
       var w = canvas.width, h = canvas.height;
       ctx.clearRect(0, 0, w, h);
       var color = getComputedStyle(document.documentElement).getPropertyValue(speaking ? '--accent-2' : '--accent').trim() || '#5b5bd6';
       ctx.fillStyle = color;
-      var gap = 6, bw = (w - gap * (bars - 1)) / bars;
+      var gap = 5, bw = (w - gap * (bars - 1)) / bars;
       if (analyser && !speaking) {
         analyser.getByteFrequencyData(waveData);
         var sum = 0;
@@ -882,7 +1775,7 @@
     var canvas = ui.wave, ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--border').trim() || '#ddd';
-    var bars = 32, gap = 6, bw = (canvas.width - gap * (bars - 1)) / bars;
+    var bars = 18, gap = 5, bw = (canvas.width - gap * (bars - 1)) / bars;
     for (var i = 0; i < bars; i++) roundRect(ctx, i * (bw + gap), canvas.height / 2 - 2, bw, 4, 2);
   }
 
@@ -915,7 +1808,9 @@
     popup(res);
     speak(res.say, null, res.replyLang);
   }
-  setInterval(checkIn, (window.VT_SETTINGS && window.VT_SETTINGS.checkMs) || 30000);
+  // every 30 seconds (VT_SETTINGS.checkMs: 0 turns the timed reminders off, for tests)
+  var checkMs = window.VT_SETTINGS && typeof window.VT_SETTINGS.checkMs === 'number' ? window.VT_SETTINGS.checkMs : 30000;
+  if (checkMs > 0) setInterval(checkIn, checkMs);
 
   /* ---------- pop-ups: reminders and "did you finish it?" as cards, and as system notifications in the background ---------- */
 
@@ -931,7 +1826,7 @@
     var el = document.createElement('div');
     el.className = 'toast ' + (asking ? 'ask' : /^Good morning/.test(res.say) ? 'brief' : 'remind');
     el.setAttribute('role', asking || confirm ? 'alertdialog' : 'status');
-    var title = asking ? 'Did you finish it?' : /^Good morning/.test(res.say) ? 'Today' : /holiday/i.test(res.say) ? 'Holiday' : 'Reminder';
+    var title = asking ? 'Did you finish it?' : res.undoable ? 'Deleted' : /^Good morning/.test(res.say) ? 'Today' : /holiday/i.test(res.say) ? 'Holiday' : 'Reminder';
     el.innerHTML = '<span class="t-icon">' + (asking ? ICON_ASK : /^Good morning/.test(res.say) ? ICON_SUN : ICON_BELL) + '</span>' +
       '<div class="t-body"><p class="t-title"></p><p class="t-text"></p><div class="t-actions"></div></div>' +
       '<button type="button" class="t-close" aria-label="Close">×</button>';
@@ -946,6 +1841,7 @@
     };
     if (asking) { answer('Done', 'yes', 'primary'); answer('Missed', 'missed'); answer('Later', 'later'); }
     else if (confirm) { answer('Yes', 'yes', 'primary'); answer('No', 'no'); }
+    else if (res.undoable) answer('Undo', 'undo', 'primary');
     else if (res.remindTitle) answer("Don't remind me about this", "don't remind me about " + res.remindTitle);
     else if (res.reminder) answer('Stop reminders', 'stop reminders');
     else actions.remove();
@@ -953,9 +1849,27 @@
     toastBox.appendChild(el);
     requestAnimationFrame(function () { el.classList.add('show'); });
     // a plain reminder goes away by itself; a question stays until it is answered (by voice or a button)
-    if (!asking && !confirm) setTimeout(function () { closeToast(el); }, 12000);
+    if (!asking && !confirm) setTimeout(function () { closeToast(el); }, res.undoable ? 8000 : 12000);
     while (toastBox.children.length > 3) toastBox.removeChild(toastBox.firstChild);
-    systemNotify(title, res.say);
+    if (res.alarm) playChime();                    // the task's alarm sound
+    if (!res.undoable) systemNotify(title, res.say);
+  }
+  function playChime() {
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      var ctx = new Ctx(), t0 = ctx.currentTime;
+      [0, 0.35, 0.7].forEach(function (off, i) {
+        var o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'sine'; o.frequency.value = i === 2 ? 1046 : 880;
+        g.gain.setValueAtTime(0.0001, t0 + off);
+        g.gain.exponentialRampToValueAtTime(0.35, t0 + off + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + off + 0.3);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(t0 + off); o.stop(t0 + off + 0.32);
+      });
+      setTimeout(function () { try { ctx.close(); } catch (e) { /* ignore */ } }, 1500);
+    } catch (e) { /* no sound available */ }
   }
   function closeToast(el) {
     if (!el || !el.parentNode) return;
@@ -979,7 +1893,7 @@
   function askNotifyPermission() {
     try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (e) { /* ignore */ }
   }
-  setTimeout(checkIn, 1500);
+  if (checkMs > 0) setTimeout(checkIn, 1500);
 
   /*
    * Tap Space (or the mic) to start / stop listening. Hold it while you talk (push-to-talk): only that moment is
@@ -1001,7 +1915,26 @@
     else if (pressWasListening) stopListening(false);   // a tap while listening: stop
   }
 
+  // how the focus got there: a click / tap, or the Tab key
+  var focusByPointer = true;
+  document.addEventListener('pointerdown', function () { focusByPointer = true; }, true);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Tab') focusByPointer = false; }, true);
+
+  // typing in a box, a button with focus, or the Edit form open: keys belong to them, not to the mic
+  function keysBusy(e) {
+    var el = e.target;
+    if (editDlg && editDlg.open) return true;
+    if (!el || el === ui.mic) return false;
+    if (/^(?:INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable) return true;
+    // a button or task name reached with Tab takes Space / Enter; one just clicked with the mouse doesn't
+    return (/^(?:BUTTON|A)$/.test(el.tagName) || el.getAttribute('role') === 'button') && !focusByPointer;
+  }
   document.addEventListener('keydown', function (e) {
+    if (keysBusy(e)) {
+      if (e.key === 'Escape' && e.target === typeBox) { typeBox.blur(); }
+      return;
+    }
+    if (e.key === '/' && typeBox) { e.preventDefault(); typeBox.focus(); return; }
     if (e.code === 'Space' || e.key === ' ') {
       e.preventDefault();
       if (!e.repeat) { lastKeyToggle = Date.now(); pressStart(); }
@@ -1011,6 +1944,7 @@
     }
   });
   document.addEventListener('keyup', function (e) {
+    if (keysBusy(e) && !pressAt) return;
     if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); pressEnd(); }
   });
 
@@ -1041,6 +1975,7 @@
     ui.log.setAttribute('data-empty', L('noCommands'));
     Array.prototype.forEach.call(document.querySelectorAll('#lang-switch button'), function (b) {
       b.setAttribute('aria-pressed', String(b.dataset.lang === l));
+      if (b.dataset.lang === l) { var cur = document.getElementById('lang-current'); if (cur) cur.textContent = b.querySelector('span') ? b.querySelector('span').textContent : b.textContent; }
     });
     var st = ui.status.dataset.state;
     if (ui.status.dataset.reason === 'blocked') setStatus('error', L('micBlocked'), 'blocked');

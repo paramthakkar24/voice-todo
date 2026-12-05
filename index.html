@@ -4,8 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Voice Todo</title>
+  <script>
+    // the chosen theme, before the page draws (no light flash in dark mode)
+    try { var vtTheme = localStorage.getItem('voice-todo.theme'); if (vtTheme === 'dark' || vtTheme === 'light') document.documentElement.setAttribute('data-theme', vtTheme); } catch (e) { /* Auto */ }
+  </script>
   <meta name="description" content="A todo list you manage entirely with your voice — in English, Hindi or Gujarati.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%235b5bd6'/%3E%3Cpath d='M12 4a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V7a3 3 0 0 0-3-3Zm-5 8a5 5 0 0 0 10 0M12 17v3' stroke='white' stroke-width='1.8' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -17,11 +24,42 @@
       <span>Voice Todo</span>
     </div>
     <div class="topbar-right">
-      <div id="lang-switch" class="lang-switch" role="group" aria-label="Language">
-        <button type="button" data-lang="mix" aria-pressed="true" title="Hindi + English + Gujarati, mixed">Mix</button>
-        <button type="button" data-lang="en" aria-pressed="false">English</button>
-        <button type="button" data-lang="hi" aria-pressed="false" lang="hi">हिंदी</button>
-        <button type="button" data-lang="gu" aria-pressed="false" lang="gu">ગુજરાતી</button>
+      <div class="lang-wrap">
+        <button type="button" id="lang-btn" class="lang-btn" aria-haspopup="true" aria-expanded="false" aria-controls="lang-switch" title="Language">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+          <span id="lang-current">English</span>
+          <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div id="lang-switch" class="lang-menu" role="group" aria-label="Language" hidden>
+          <button type="button" data-lang="en" aria-pressed="false"><span>English</span><small>Recommended</small></button>
+          <button type="button" data-lang="mix" aria-pressed="false" title="Hindi + English + Gujarati, mixed"><span>Mix</span><small>Hindi + English + Gujarati</small></button>
+          <button type="button" data-lang="hi" aria-pressed="false" lang="hi"><span>हिंदी</span><small>Hindi</small></button>
+          <button type="button" data-lang="gu" aria-pressed="false" lang="gu"><span>ગુજરાતી</span><small>Gujarati</small></button>
+        </div>
+      </div>
+      <button type="button" id="theme-btn" class="remind-btn theme-btn" title="Theme: Auto (follows your computer)" aria-label="Theme: Auto">
+        <svg class="i-auto" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/></svg>
+        <svg class="i-light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <svg class="i-dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
+      </button>
+      <div class="remind-wrap">
+        <button type="button" id="remind-btn" class="remind-btn" aria-pressed="true" aria-haspopup="true" aria-expanded="false" aria-controls="remind-menu" title="Reminders">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/><path class="off-line" d="M4 4l16 16"/></svg>
+          <span class="sr-only">Reminders</span>
+        </button>
+        <div id="remind-menu" class="remind-menu" role="group" aria-label="Reminders" hidden>
+          <p class="rm-title">Reminders</p>
+          <label class="switch"><input type="checkbox" name="reminders"><span>Task reminders</span><small>Before and at the time, then "did you finish?"</small></label>
+          <label class="switch"><input type="checkbox" name="breakReminders"><span>Break reminders</span><small>Lunch, tea… start and end</small></label>
+          <label class="switch"><input type="checkbox" name="holidayReminders"><span>Holiday reminders</span><small>"Tomorrow is a holiday", "no work today"</small></label>
+          <label class="switch"><input type="checkbox" name="morningBrief"><span>Morning summary</span><small>Today's list, once each morning</small></label>
+          <label class="rm-lead">Remind me
+            <select name="remindBefore">
+              <option value="0">at the time</option><option value="5">5 min before</option><option value="10">10 min before</option>
+              <option value="15">15 min before</option><option value="30">30 min before</option><option value="60">1 hour before</option>
+            </select>
+          </label>
+        </div>
       </div>
       <div id="status" class="status" data-state="idle" role="status" aria-live="polite">
         <span class="status-dot" aria-hidden="true"></span><span id="status-text">Not listening</span>
@@ -33,52 +71,91 @@
   <div id="voice-note" class="banner" hidden></div>
 
   <main class="layout">
-    <!-- Voice assistant -->
-    <section class="panel assistant" aria-labelledby="assistant-heading">
-      <h2 id="assistant-heading" class="panel-title" data-i18n="assistant">Assistant</h2>
-
-      <div class="mic-area">
-        <button id="mic" class="mic" type="button" aria-pressed="false" aria-label="Start listening">
-          <span class="mic-ring" aria-hidden="true"></span>
-          <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path class="fill" d="M12 3a3.2 3.2 0 0 0-3.2 3.2v5.6a3.2 3.2 0 0 0 6.4 0V6.2A3.2 3.2 0 0 0 12 3Z"/>
-            <path d="M6 11.5a6 6 0 0 0 12 0M12 17.5V21M8.5 21h7"/>
-          </svg>
-          <svg class="stop-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
-        </button>
-        <canvas id="wave" class="wave" width="560" height="72" aria-hidden="true"></canvas>
-        <p class="keys" data-i18n-html="keys">Tap <kbd>Space</kbd> to start or stop listening · <b>hold</b> it while you talk in a noisy room</p>
+    <!-- Assistant: a chat. The conversation fills the panel; speak or type in the box at the bottom -->
+    <section class="panel assistant chat" aria-labelledby="assistant-heading">
+      <div class="chat-head">
+        <h2 id="assistant-heading" class="chat-title" data-i18n="assistant">Assistant</h2>
+        <div class="chat-head-tools">
+          <details class="examples">
+            <summary data-i18n="thingsToSay">Things you can say</summary>
+            <ul id="examples"></ul>
+          </details>
+          <button type="button" id="undo-btn" class="type-undo" title="Undo the last change">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+            <span>Undo</span>
+          </button>
+        </div>
       </div>
 
-      <div class="bubble heard">
-        <span class="bubble-label" data-i18n="youSaid">You said</span>
-        <p id="heard" class="bubble-text placeholder" data-i18n="heardPlaceholder">Your words will appear here.</p>
-      </div>
-      <div class="bubble reply" id="reply-bubble" data-kind="info">
-        <span class="bubble-label" data-i18n="reply">Assistant</span>
-        <p id="reply" class="bubble-text" data-i18n="greeting">Hi! Press the microphone or the space bar, then say something like “Add a task to buy milk tomorrow.”</p>
+      <div class="chat-thread is-empty" id="chat-thread">
+        <div class="chat-empty" id="chat-empty">
+          <h3 class="chat-hello">What’s on the agenda today?</h3>
+          <p class="chat-sub">Speak or type. I’ll add, find, finish or plan your tasks.</p>
+          <div class="chat-starters" id="chat-starters">
+            <button type="button" class="starter">Gym tomorrow at 7 pm</button>
+            <button type="button" class="starter">What should I do today?</button>
+            <button type="button" class="starter">Show today’s tasks</button>
+            <button type="button" class="starter">Office every weekday 10 am to 7 pm</button>
+          </div>
+        </div>
+        <ol id="log" class="chat-log" data-empty="" aria-label="Conversation"></ol>
+        <div class="chat-live" id="chat-live">
+          <div class="msg me" id="heard-msg">
+            <p id="heard" class="msg-text placeholder" data-i18n="heardPlaceholder">Your words will appear here.</p>
+          </div>
+          <div class="msg bot reply" id="reply-bubble" data-kind="info" aria-live="polite">
+            <span class="bot-avatar" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg></span>
+            <p id="reply" class="msg-text" data-i18n="greeting">Hi! Press the microphone or the space bar, then say something like “Add a task to buy milk tomorrow.”</p>
+          </div>
+        </div>
       </div>
 
-      <details class="examples">
-        <summary data-i18n="thingsToSay">Things you can say</summary>
-        <ul id="examples"></ul>
-      </details>
-
-      <div class="history">
-        <h3 class="history-title" data-i18n="recent">Recent</h3>
-        <ol id="log" class="log" data-empty="No commands yet."></ol>
+      <div class="chat-compose">
+        <form id="type-form" class="composer" autocomplete="off">
+          <div class="cmd-field">
+            <label for="type-box" class="sr-only">Speak or type a task or command</label>
+            <input id="type-box" type="text" placeholder="Speak or type a task…" enterkeyhint="send" role="combobox" aria-autocomplete="list" aria-controls="type-suggest" aria-expanded="false">
+            <canvas id="wave" class="wave" width="240" height="56" aria-hidden="true"></canvas>
+            <ul id="type-suggest" class="type-suggest" role="listbox" aria-label="Suggestions" hidden></ul>
+          </div>
+          <button id="mic" class="mic" type="button" aria-pressed="false" aria-label="Start listening" title="Speak (Space)">
+            <span class="mic-ring" aria-hidden="true"></span>
+            <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path class="fill" d="M12 3a3.2 3.2 0 0 0-3.2 3.2v5.6a3.2 3.2 0 0 0 6.4 0V6.2A3.2 3.2 0 0 0 12 3Z"/>
+              <path d="M6 11.5a6 6 0 0 0 12 0M12 17.5V21M8.5 21h7"/>
+            </svg>
+            <svg class="stop-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+          </button>
+          <button type="submit" class="type-send" aria-label="Send" title="Send (Enter)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+          </button>
+        </form>
+        <p class="keys" data-i18n-html="keys"><kbd>Space</kbd> to talk · <b>hold</b> it in a noisy room</p>
       </div>
     </section>
 
     <!-- Todo dashboard -->
     <section class="panel board" aria-labelledby="board-heading">
       <div class="board-head">
-        <h2 id="board-heading" class="panel-title" data-i18n="myTasks">My tasks</h2>
+        <div class="board-title">
+          <div>
+            <h2 id="board-heading" class="board-h" data-i18n="myTasks">My tasks</h2>
+            <p id="board-date" class="board-date"></p>
+          </div>
+          <button type="button" id="add-btn" class="add-btn">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add task</span>
+        </button>
+
+        </div>
+        <div class="progress" id="today-progress" hidden>
+          <div class="progress-bar"><span id="today-bar"></span></div>
+          <span id="today-text" class="progress-text"></span>
+        </div>
         <div class="stats">
-          <div class="stat"><span id="stat-pending" class="stat-num">0</span><span class="stat-label" data-i18n="pending">Pending</span></div>
+          <div class="stat"><span id="stat-pending" class="stat-num">0</span><span class="stat-label" data-i18n="pending">Active</span></div>
           <div class="stat"><span id="stat-today" class="stat-num">0</span><span class="stat-label" data-i18n="dueToday">Due today</span></div>
-          <div class="stat"><span id="stat-overdue" class="stat-num">0</span><span class="stat-label" data-i18n="overdue">Late</span></div>
-          <div class="stat"><span id="stat-missed" class="stat-num">0</span><span class="stat-label" data-i18n="missed">Missed</span></div>
+          <div class="stat"><span id="stat-overdue" class="stat-num">0</span><span class="stat-label" data-i18n="overdue">Past due</span></div>
+          <div class="stat"><span id="stat-missed" class="stat-num">0</span><span class="stat-label" data-i18n="missed">Overdue</span></div>
           <div class="stat"><span id="stat-done" class="stat-num">0</span><span class="stat-label" data-i18n="completed">Completed</span></div>
         </div>
       </div>
@@ -86,15 +163,23 @@
       <div id="search-banner" class="search-banner" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
         <span id="search-text"></span>
+        <button type="button" id="search-clear" class="search-clear" aria-label="Clear search" title="Show everything">✕</button>
       </div>
 
+      <div class="board-bar">
       <div class="tabs" role="tablist" aria-label="Task sections">
-        <button type="button" class="tab" role="tab" id="tab-todo" data-tab="todo" aria-selected="true" aria-controls="pending-col"><span data-i18n="pending">To do</span> <span id="pending-count" class="count">0</span></button>
-        <button type="button" class="tab" role="tab" id="tab-missed" data-tab="missed" aria-selected="false" aria-controls="missed-col"><span data-i18n="missed">Missed</span> <span id="missed-count" class="count">0</span></button>
+        <button type="button" class="tab" role="tab" id="tab-todo" data-tab="todo" aria-selected="true" aria-controls="pending-col"><span data-i18n="pending">Active</span> <span id="pending-count" class="count">0</span></button>
+        <button type="button" class="tab" role="tab" id="tab-missed" data-tab="missed" aria-selected="false" aria-controls="missed-col"><span data-i18n="missed">Overdue</span> <span id="missed-count" class="count">0</span></button>
         <button type="button" class="tab" role="tab" id="tab-done" data-tab="done" aria-selected="false" aria-controls="done-col"><span data-i18n="completed">Completed</span> <span id="done-count" class="count">0</span></button>
+      </div>
       </div>
       <div class="columns single">
         <div class="column" id="pending-col" role="tabpanel" aria-labelledby="tab-todo">
+          <form id="quick-add" class="quick-add" autocomplete="off">
+            <span class="qa-plus" aria-hidden="true">+</span>
+            <label for="quick-add-box" class="sr-only">Add a task</label>
+            <input id="quick-add-box" type="text" placeholder="Add a task, e.g. Pay bill tomorrow 5 pm" enterkeyhint="done">
+          </form>
           <ul id="pending-list" class="tasks"></ul>
           <p id="pending-empty" class="empty"></p>
         </div>
@@ -110,13 +195,167 @@
     </section>
   </main>
 
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <!-- Edit a task by hand -->
+  <dialog id="edit-dialog" class="edit-dialog" aria-labelledby="edit-title">
+    <form method="dialog">
+      <header class="dlg-head">
+        <h2 id="edit-title">Edit task</h2>
+        <button type="button" class="dlg-x" id="edit-close" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+
+      <div class="dlg-body">
+        <!-- the essentials -->
+        <label class="fld">
+          <span class="fld-label">Task</span>
+          <input name="title" type="text" required maxlength="120" placeholder="What do you need to do?">
+        </label>
+
+        <!-- When: one place for the day and the repeat -->
+        <div class="fld" id="when-fld">
+          <span class="fld-label">When</span>
+          <div class="when-chips" id="when-chips" role="radiogroup" aria-label="When">
+            <button type="button" class="wc" data-w="today">Today</button>
+            <button type="button" class="wc" data-w="tomorrow">Tomorrow</button>
+            <button type="button" class="wc" data-w="weekdays">Working Days</button>
+            <button type="button" class="wc" data-w="daily">Every Day</button>
+            <button type="button" class="wc" data-w="pick">Pick Day / Date</button>
+            <button type="button" class="wc" data-w="keep" hidden></button>
+          </div>
+          <div class="pick-kind" id="pick-kind" role="tablist" aria-label="Pick days of the week or dates" hidden>
+            <button type="button" class="pk" data-k="days">Days</button>
+            <button type="button" class="pk" data-k="dates">Dates</button>
+          </div>
+          <div class="when-days" id="when-days" role="group" aria-label="Days of the week" hidden>
+            <button type="button" class="rd" data-d="1">Mon</button><button type="button" class="rd" data-d="2">Tue</button><button type="button" class="rd" data-d="3">Wed</button><button type="button" class="rd" data-d="4">Thu</button><button type="button" class="rd" data-d="5">Fri</button><button type="button" class="rd" data-d="6">Sat</button><button type="button" class="rd" data-d="0">Sun</button>
+          </div>
+          <div class="when-cal" id="when-cal" hidden>
+            <div class="wcal-head">
+              <button type="button" class="wcal-nav" data-step="-1" aria-label="Previous month"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+              <div class="wcal-title" id="wcal-title"></div>
+              <button type="button" class="wcal-nav" data-step="1" aria-label="Next month"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+            </div>
+            <div class="wcal-week"><span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span></div>
+            <div class="wcal-grid" id="wcal-grid" role="grid"></div>
+            <p class="wcal-hint" id="wcal-hint">Tap one date or several.</p>
+          </div>
+          <div class="short-month" id="short-month" role="alert" hidden>
+            <p id="short-month-text"></p>
+            <div class="sm-actions">
+              <button type="button" class="btn soft" id="sm-keep">Use Last Day</button>
+              <button type="button" class="btn ghost" id="sm-change">Change Date</button>
+            </div>
+          </div>
+          <div class="repeat-until" id="repeat-until-row" hidden>
+            <label class="ru-label" for="repeat-until">For</label>
+            <select id="repeat-until" aria-label="For how long">
+              <option value="once">Once</option>
+              <option value="month">This Month</option>
+              <option value="year">This Year</option>
+              <option value="always">Always</option>
+              <option value="keep" hidden></option>
+            </select>
+          </div>
+          <input name="date" type="hidden">
+          <select name="repeat" hidden aria-hidden="true" tabindex="-1">
+            <option value="none">Once</option><option value="daily">Every day</option><option value="weekdays">Working days</option>
+            <option value="days">On chosen days</option><option value="monthdays">On chosen dates every month</option>
+            <option value="dates">Only on the picked dates</option><option value="keep">Keep as it is</option>
+          </select>
+          <p class="repeat-note" hidden>This task repeats. The date is the next time it happens.</p>
+        </div>
+
+        <div class="fld">
+          <span class="fld-label">Time</span>
+          <div class="time-row time-range">
+            <label class="mini"><span class="sr-only">Start time</span><input name="time" type="time" aria-label="Start time" placeholder="Start time"></label>
+            <span class="range-to" aria-hidden="true">to</span>
+            <label class="mini"><span class="sr-only">End time (optional)</span><input name="end" type="time" aria-label="End time" placeholder="End time (optional)"></label>
+          </div>
+        </div>
+
+        <div class="fld" id="sec-repeat">
+          <span class="fld-label">Reminder</span>
+          <div class="remind-row">
+            <select name="remind" aria-label="Reminder">
+              <option value="default">10 Min Before</option>
+              <option value="0">At the Time</option>
+              <option value="30">30 Min Before</option>
+              <option value="60">1 Hour Before</option>
+              <option value="off">No Reminder</option>
+            </select>
+            <label class="toggle-line"><input name="alarm" type="checkbox"><span>Alarm sound</span></label>
+          </div>
+        </div>
+
+        <details class="dlg-sec" id="breaks-box" hidden>
+          <summary><span class="sec-title">Breaks</span><span class="sec-sum" id="sum-breaks"></span></summary>
+          <div class="sec-body">
+            <p class="sec-need" id="breaks-need">Set a start and end time above to add breaks.</p>
+            <ul class="mini-list" id="breaks-list"></ul>
+            <div class="add-row">
+              <select id="break-kind" aria-label="Break">
+                <option value="Lunch break">Lunch</option>
+                <option value="Tea break">Tea</option>
+                <option value="custom">Other…</option>
+              </select>
+              <input id="break-name" type="text" placeholder="Name" aria-label="Break name" hidden>
+              <input id="break-start" type="time" aria-label="Break start" value="13:00">
+              <span class="to">to</span>
+              <input id="break-end" type="time" aria-label="Break end" value="13:30">
+              <button type="button" id="break-add" class="btn soft">Add break</button>
+            </div>
+          </div>
+        </details>
+
+        <details class="dlg-sec" id="routine-box" hidden>
+          <summary><span class="sec-title" id="routine-title">Days off &amp; holidays</span><span class="sec-sum" id="sum-off"></span></summary>
+          <div class="sec-body">
+            <p class="sec-need" id="off-need">Choose a repeat above (Every Day, Working Days…) to set days off and holidays.</p>
+            <div class="fld" id="off-days-fld">
+              <span class="fld-label">Days off</span>
+              <div class="day-chips" id="off-days" role="group" aria-label="Days off"></div>
+              <div class="week-picks" id="off-weeks"></div>
+            </div>
+            <div class="fld">
+              <span class="fld-label">Holidays</span>
+              <p class="fld-help">One day, many days or a range (e.g. 25–31 Dec). No reminders on those days.</p>
+              <ul class="mini-list" id="holiday-list"></ul>
+              <div class="add-row">
+                <input id="holiday-date" type="date" aria-label="Holiday date" data-multi>
+                <button type="button" id="holiday-add" class="btn soft">Add holiday</button>
+              </div>
+              <input id="holiday-text" class="holiday-text" type="text" placeholder="Or type: 25–31 Dec · 1 Jan · 26, 27 Jan" aria-label="Type holiday dates" enterkeyhint="done">
+            </div>
+          </div>
+        </details>
+
+        <details class="dlg-sec" id="sec-note">
+          <summary><span class="sec-title">Note</span><span class="sec-sum" id="sum-note"></span></summary>
+          <div class="sec-body"><textarea name="note" rows="3" maxlength="500" aria-label="Note" placeholder="Anything to remember"></textarea></div>
+        </details>
+
+        <p class="extras-hint" id="extras-hint" hidden>Set a time to add breaks · choose a repeat to add days off and holidays.</p>
+      </div>
+
+      <footer class="dlg-foot">
+        <button type="button" class="btn ghost" id="edit-cancel">Cancel</button>
+        <button type="submit" value="save" class="btn primary">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
   <script src="js/indic.js"></script>
   <script src="js/nlu.js"></script>
   <script src="js/matcher.js"></script>
   <script src="js/i18n.js"></script>
   <script src="js/store.js"></script>
   <script src="js/assistant.js"></script>
+  <script src="js/pickers.js"></script>
   <script src="js/app.js"></script>
-  <div id="toasts" class="toasts" aria-live="polite"></div>
+
 </body>
 </html>

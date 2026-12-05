@@ -500,6 +500,14 @@
    * Next date for a repeating task, strictly after `after` (a day). Keeps the time of day.
    * opts: { nth: [2, 4], monthDay: 5 } for the monthly kinds.
    */
+  /** Is d one of the chosen dates of the month? A date the month doesn't have (31st in April, 30th in
+   *  February) falls on that month's last day instead of being skipped. */
+  function isMonthDayHit(d, days) {
+    var date = d.getDate(), last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    if (days.indexOf(date) >= 0) return true;
+    return date === last && days.some(function (n) { return n > last; });
+  }
+
   function nextOccurrence(dueIso, repeat, after, repeatDays, opts) {
     opts = opts || {};
     var d = new Date(dueIso);
@@ -514,11 +522,118 @@
         do { d.setDate(d.getDate() + 1); } while (!isNthWeekday(d, opts.nth, repeatDays[0]));
       }
       else if (repeat === 'weekdays') { do { d.setDate(d.getDate() + 1); } while (d.getDay() === 0 || d.getDay() === 6); }
+      else if (repeat === 'dates' && repeatDays && repeatDays.length) {
+        // only on chosen dates ("2026-12-07", "2026-12-09"…): the next one after d
+        var key = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+        var nxt = repeatDays.slice().sort().filter(function (k) { return k > key; })[0];
+        if (!nxt) return null;
+        var pz = nxt.split('-');
+        d = new Date(+pz[0], +pz[1] - 1, +pz[2], d.getHours(), d.getMinutes());
+      }
       else if (repeat === 'weekly') d.setDate(d.getDate() + 7);
       else if (repeat === 'monthly') d = addMonthsKeepDay(d, 1, opts.monthDay);
+      else if (repeat === 'yearly') d = addMonthsKeepDay(d, 12, d.getDate());
+      else if (repeat === 'monthdays' && repeatDays && repeatDays.length) {
+        // chosen dates of every month (1st, 15th…); a 31st is skipped in shorter months
+        var g2 = 0;
+        do { d.setDate(d.getDate() + 1); } while (!isMonthDayHit(d, repeatDays) && ++g2 < 400);
+      }
       else return null;
     } while (startOfDay(d) <= limit && ++guard < 400);
     return d;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* schedules said in one go:                                           */
+  /*   "on 5th, 7th and 12th December" / "on December 5, 7 and 12"       */
+  /*   "from 1st to 10th January" / "from Jan 1 to Jan 10"               */
+  /*   "until the end of the month", "this week only", "for this month"  */
+  /*   "every year", "yearly", "annually", "har saal"                    */
+  /* ------------------------------------------------------------------ */
+  var SCH_MON = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+  var SCH_D = '(\\d{1,2})(?:st|nd|rd|th)?';
+  var SCH_SEP = '(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s*&\\s*|\\s+)';
+  var SCH_TO = '\\s*(?:to|till|until|upto|up\\s+to|through|-|–)\\s*';
+  function schMonth(s) { return ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(s.slice(0, 3).toLowerCase()); }
+  function schIso(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function schDate(mon, day, now) {
+    // this year, or next year if that day has already gone
+    var d = new Date(now.getFullYear(), mon, day);
+    if (d.getMonth() !== mon) return null;
+    if (d < startOfDay(now)) d = new Date(now.getFullYear() + 1, mon, day);
+    return d;
+  }
+  var SCH_MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+  function extractSchedule(text, now) {
+    now = now || new Date();
+    var t = ' ' + String(text || '') + ' ', out = {}, m, re;
+    // a range: "from 1st to 10th January", "1 to 10 jan", "from January 1 to January 10", "from 1 jan to 10 jan", "between … and …"
+    var RANGES = [
+      new RegExp('\\s(?:from\\s+|between\\s+)?(?:the\\s+)?' + SCH_D + '(?:\\s+' + SCH_MON + ')?(?:' + SCH_TO + '|\\s+and\\s+)(?:the\\s+)?' + SCH_D + '\\s+(?:of\\s+)?' + SCH_MON + '(?=\\s)', 'i'),
+      new RegExp('\\s(?:from\\s+|between\\s+)?' + SCH_MON + '\\s+' + SCH_D + '(?:' + SCH_TO + '|\\s+and\\s+)(?:' + SCH_MON + '\\s+)?' + SCH_D + '(?=\\s)', 'i')
+    ];
+    for (var k = 0; k < RANGES.length && !out.range; k++) {
+      m = t.match(RANGES[k]);
+      if (!m) continue;
+      if (/\sand\s/i.test(m[0]) && !/^\s*between\s/i.test(m[0])) continue;   // "5th, 7th and 12th" is a list; "between 5 and 10" a range
+      var m1, d1, m2, d2;
+      if (k === 0) { d1 = +m[1]; m1 = schMonth(m[2] || m[4]); d2 = +m[3]; m2 = schMonth(m[4]); }
+      else { m1 = schMonth(m[1]); d1 = +m[2]; m2 = m[3] ? schMonth(m[3]) : m1; d2 = +m[4]; }
+      var a = schDate(m1, d1, now), b = a && new Date(a.getFullYear() + (m2 < m1 ? 1 : 0), m2, d2);
+      if (a && b && b > a && (b - a) / 864e5 <= 366) {
+        out.range = { from: schIso(a), to: schIso(b) };
+        t = t.replace(m[0], ' on ' + SCH_MONTH_NAMES[a.getMonth()] + ' ' + a.getDate() + ' ');
+      }
+    }
+    // several dates: "on 5th 7th and 12th December", "on December 5, 7 and 12"
+    if (!out.range) {
+      var LISTS = [
+        new RegExp('\\s(?:on\\s+)?(?:the\\s+)?(' + SCH_D.replace('(\\d{1,2})', '\\d{1,2}') + '(?:' + SCH_SEP + '(?:the\\s+)?' + SCH_D.replace('(\\d{1,2})', '\\d{1,2}') + ')+)\\s+(?:of\\s+)?' + SCH_MON + '(?=\\s)', 'i'),
+        new RegExp('\\s(?:on\\s+)?' + SCH_MON + '\\s+(' + SCH_D.replace('(\\d{1,2})', '\\d{1,2}') + '(?:' + SCH_SEP + SCH_D.replace('(\\d{1,2})', '\\d{1,2}') + ')+)(?=\\s)', 'i')
+      ];
+      for (k = 0; k < LISTS.length && !out.dates; k++) {
+        m = t.match(LISTS[k]);
+        if (!m) continue;
+        var mon = schMonth(k === 0 ? m[2] : m[1]), nums = (k === 0 ? m[1] : m[2]).match(/\d{1,2}/g).map(Number);
+        // "at 7" after the list is a time, not a date: the list must not end in a clock word
+        var list = nums.map(function (n) { return schDate(mon, n, now); }).filter(Boolean)
+          .map(schIso).filter(function (x, i, arr) { return arr.indexOf(x) === i; }).sort();
+        if (list.length >= 2) {
+          out.dates = list;
+          var first = new Date(list[0] + 'T00:00');
+          t = t.replace(m[0], ' on ' + SCH_MONTH_NAMES[first.getMonth()] + ' ' + first.getDate() + ' ');
+        }
+      }
+    }
+    // how long: "until the end of the month", "till month end", "this week only", "for this month", "rest of the week"
+    var repeating = /\b(?:every|each|daily|weekdays?|weekly|monthly|roz|rozana|har|dar|daroj)\b/i.test(t);
+    re = /\s(?:(?:until|till|til|upto|up\s+to|to)\s+(?:the\s+)?end\s+of\s+(?:this\s+|the\s+)?(week|month|year)|(?:until|till|til)\s+(?:the\s+)?(week|month|year)\s*end|(?:for\s+)?(?:the\s+)?rest\s+of\s+(?:this|the)\s+(week|month|year)|(?:for\s+)?this\s+(week|month|year)\s+only|only\s+(?:for\s+)?this\s+(week|month|year)|for\s+(?:this|the)\s+(?:whole\s+|entire\s+|full\s+)?(week|month|year))(?=\s)/i;
+    m = t.match(re);
+    if (!m && repeating) m = t.match(/\s()this\s+(week|month|year)(?=\s)/i);
+    if (m) {
+      var unit = (m[1] || m[2] || m[3] || m[4] || m[5] || m[6] || '').toLowerCase();
+      if (unit === 'week' || unit === 'month' || unit === 'year') { out.until = unit; t = t.replace(m[0], ' '); }
+    }
+    // dates of every month: "every month on the 1st and 15th", "on the 1st, 10th and 20th of every month"
+    var DLIST = '(\\d{1,2}(?:st|nd|rd|th)?(?:' + SCH_SEP + '(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)?)+)';
+    var MD_RES = [
+      new RegExp('\\s(?:every|each)\\s+month\\s+on\\s+(?:the\\s+)?' + DLIST + '(?=\\s)', 'i'),
+      new RegExp('\\s(?:on\\s+)?(?:the\\s+)?' + DLIST + '\\s+(?:of\\s+)?(?:every|each)\\s+month(?=\\s)', 'i'),
+      new RegExp('\\s(?:on\\s+)?(?:the\\s+)?' + DLIST + '\\s+monthly(?=\\s)', 'i')
+    ];
+    for (k = 0; k < MD_RES.length && !out.monthDays; k++) {
+      m = t.match(MD_RES[k]);
+      if (!m) continue;
+      var mds = m[1].match(/\d{1,2}/g).map(Number).filter(function (n, i, a) { return n >= 1 && n <= 31 && a.indexOf(n) === i; }).sort(function (a, b) { return a - b; });
+      if (mds.length >= 2) { out.monthDays = mds; t = t.replace(m[0], ' '); }
+    }
+    // every year
+    m = t.match(/\s(?:every\s+year|each\s+year|yearly|annually|once\s+a\s+year|every\s+birthday|har\s+saal|har\s+sal|dar\s+varshe|हर\s+साल|દર\s+વર્ષે)(?=\s)/i);
+    if (m) { out.yearly = true; t = t.replace(m[0], ' '); }
+    if (!out.range && !out.dates && !out.until && !out.yearly && !out.monthDays) return null;
+    out.rest = t.replace(/\s+/g, ' ').trim();
+    return out;
   }
 
   /* ------------------------------------------------------------------ */
@@ -527,7 +642,7 @@
   /* ------------------------------------------------------------------ */
 
   var HOLIDAY_RE = /(?:^|\s)(?:holidays?|vacation|leave|day\s+off|off\s+day|chhutti|chutti|chhuti|chuti|chhuttee|छुट्टी|छुटी|अवकाश|रजा|રજા|છુટ્ટી|છુટ્ટીનો)(?=\s|$)/i;
-  var HOLIDAY_FILL = /(?:^|\s)(?:add|mark|set|put|make|give|take|keep|on|for|to|from|of|in|at|task|tasks|is|be|will|have|has|a|an|the|my|i|me|we|there|it's|its|hai|he|ko|pe|par|ka|ki|ke|mein|wala|wali|che|chhe|thi|ma|maa|nu|na|ne|day|holidays?|vacation|leave|off|chhutti|chutti|chhuti|chuti|chhuttee|please|है|को|पर|का|की|के|में|वाला|छुट्टी|छुटी|अवकाश|रजा|છે|માં|નો|ના|ને|પર|રજા|છુટ્ટી|છુટ્ટીનો)(?=\s|$)/gi;
+  var HOLIDAY_FILL = /(?:^|\s)(?:as|christmas|xmas|diwali|holi|eid|navratri|festival|public|national|bank|new\s+year|from|between|till|until|add|mark|set|put|make|give|take|keep|on|for|to|from|of|in|at|task|tasks|is|be|will|have|has|a|an|the|my|i|me|we|there|it's|its|hai|he|ko|pe|par|ka|ki|ke|mein|wala|wali|che|chhe|thi|ma|maa|nu|na|ne|day|holidays?|vacation|leave|off|chhutti|chutti|chhuti|chuti|chhuttee|please|है|को|पर|का|की|के|में|वाला|छुट्टी|छुटी|अवकाश|रजा|છે|માં|નો|ના|ને|પર|રજા|છુટ્ટી|છુટ્ટીનો)(?=\s|$)/gi;
   var HOLIDAY_PRONOUN = /(?:^|\s)(?:this|that|it|isko|ise|iss|aa|aane|isme|इसे|इस|इसको|इसमें|આ|આને|તે)(?=\s|$)/i;
 
   /*
@@ -582,6 +697,16 @@
     if (!isHoliday && /(?:^|\s)off(?=\s|$)/.test(' ' + t + ' ')) { var od = extractAnyDate(t, now); if (od.found && od.date) isHoliday = true; }
     if (!isHoliday && !skip) return null;
     var body = isHoliday ? t : skip[1];
+    // several days at once: "25 to 31 december", "25, 26 and 27 dec", "from dec 25 to jan 1"
+    var many = null, sch = extractSchedule(body, now);
+    if (sch && (sch.range || sch.dates)) {
+      if (sch.dates) many = sch.dates.slice();
+      else {
+        many = [];
+        for (var c0 = new Date(sch.range.from + 'T00:00'), e0 = new Date(sch.range.to + 'T00:00'); c0 <= e0 && many.length < 92; c0.setDate(c0.getDate() + 1)) many.push(c0.getFullYear() + '-' + ('0' + (c0.getMonth() + 1)).slice(-2) + '-' + ('0' + c0.getDate()).slice(-2));
+      }
+      body = tidy(sch.rest.toLowerCase());
+    }
     var pd = extractAnyDate(body, now);
     if (!isHoliday && !(pd.found && pd.date)) return null;  // "no thanks" is not a holiday
     var pronoun = HOLIDAY_PRONOUN.test(' ' + body + ' ');
@@ -592,7 +717,7 @@
     do { prev = rest; rest = rest.replace(HOLIDAY_FILL, ' '); } while (rest !== prev);
     rest = tidy(rest);
     if (!isHoliday && !rest) return null;
-    return { intent: 'holiday', target: rest || null, pronoun: pronoun && !rest, parsed: pd };
+    return { intent: 'holiday', target: rest || null, pronoun: pronoun && !rest, parsed: pd, days: many && many.length > 1 ? many : null };
   }
 
   /*
@@ -1218,6 +1343,14 @@
   /* "stop reminders", "turn on reminders", "don't remind me about gym", "remind me 30 minutes before" */
   function remindersCommand(t) {
     var s = tidy(t).replace(/[?.!]+$/, ''), m;
+    // one kind: "stop break reminders", "turn off holiday reminders", "turn on the morning summary"
+    var KIND = '(break|breaks|lunch break|holiday|holidays|day off|days off|morning|daily|morning summary|daily summary|good morning|task|tasks)';
+    if ((m = s.match(new RegExp('^(stop|turn off|disable|mute|pause|switch off|no|no more|don\'?t give me|turn on|enable|start|resume|switch on|unmute|give me)\\s+(?:the\\s+|my\\s+|all\\s+)?' + KIND + '\\s*(?:reminders?|summary|notifications?|alerts?|message|brief|briefing)?$', 'i')))) {
+      var k = m[2].toLowerCase();
+      var kind = /break/.test(k) ? 'breakReminders' : /holiday|day/.test(k) ? 'holidayReminders' : /morning|daily|good/.test(k) ? 'morningBrief' : 'reminders';
+      if (kind === 'reminders' && !/^tasks?$/.test(k)) kind = null;
+      if (kind) return { intent: 'reminders', kind: kind, on: /^(?:turn on|enable|start|resume|switch on|unmute|give me)$/i.test(m[1]) };
+    }
     if ((m = s.match(/^remind me\s+(\d{1,3}|a|an|one|five|ten|fifteen|twenty|thirty|forty five|sixty)\s*(minutes?|mins?|hours?|hrs?)\s+(?:before|earlier|ahead|in advance)$/i))) {
       var w = { a: 1, an: 1, one: 1, five: 5, ten: 10, fifteen: 15, twenty: 20, thirty: 30, 'forty five': 45, sixty: 60 };
       var q = /^\d+$/.test(m[1]) ? +m[1] : w[m[1].toLowerCase()];
@@ -1265,6 +1398,59 @@
       return { intent: ASK[i][0], day: day };
     }
     return null;
+  }
+
+  /* ---------- typed text: spelling mistakes and short forms ("tomorow", "delte", "tmrw", "2moro") ---------- */
+
+  // command words are fixed only where a command starts; day and time words anywhere
+  var TYPO_COMMANDS = ['add', 'create', 'delete', 'remove', 'update', 'change', 'rename', 'complete', 'finish', 'search', 'find', 'show',
+    'list', 'mark', 'undo', 'cancel', 'remind', 'reopen', 'schedule', 'move', 'reschedule', 'postpone'];
+  var TYPO_WORDS = ['today', 'tomorrow', 'tonight', 'yesterday', 'morning', 'evening', 'afternoon', 'every', 'everyday', 'daily', 'weekly',
+    'monthly', 'weekday', 'weekdays', 'weekend', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+    'january', 'february', 'march', 'april', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
+    'minutes', 'hours', 'before', 'after', 'until', 'next', 'noon', 'midnight', 'holiday', 'holidays', 'reminder', 'reminders',
+    'completed', 'pending', 'missed', 'tasks', 'task', 'first', 'second', 'third', 'last', 'please'];
+  var SHORT_FORMS = { tmrw: 'tomorrow', tmr: 'tomorrow', tmrow: 'tomorrow', tomo: 'tomorrow', '2moro': 'tomorrow', '2morrow': 'tomorrow', '2mrw': 'tomorrow',
+    '2day': 'today', tdy: 'today', '2nite': 'tonight', tonite: 'tonight', b4: 'before', mins: 'minutes', min: 'minutes', hrs: 'hours', hr: 'hour',
+    pls: 'please', plz: 'please', eve: 'evening', mrng: 'morning', wk: 'week', wkend: 'weekend', evry: 'every', evryday: 'every day', asap: 'today', u: 'you', r: 'are' };
+  /** Edit distance with swapped letters counted once ("tsak" -> "task" = 1). */
+  function editDistance(a, b) {
+    var d = [], i, j;
+    for (i = 0; i <= a.length; i++) { d[i] = [i]; }
+    for (j = 0; j <= b.length; j++) d[0][j] = j;
+    for (i = 1; i <= a.length; i++) for (j = 1; j <= b.length; j++) {
+      var c = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + c);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+    return d[a.length][b.length];
+  }
+  function closest(w, list) {
+    var best = null, bestD = 9;
+    for (var i = 0; i < list.length; i++) {
+      var v = list[i];
+      if (v === w) return v;
+      if (Math.abs(v.length - w.length) > 2) continue;
+      var dd = editDistance(w, v);
+      // 4 letters: only swapped letters ("tsak"); 5-6 letters: one mistake; 7+: two
+      var limit = w.length <= 4 ? (dd === 1 && w.split('').sort().join('') === v.split('').sort().join('') ? 1 : 0) : w.length <= 6 ? 1 : 2;
+      if (dd <= limit && dd < bestD) { best = v; bestD = dd; }
+    }
+    return best;
+  }
+  /** Fixes typing mistakes in command and day / time words; task names are left alone. */
+  function fixTypos(text) {
+    var words = String(text || '').trim().split(/\s+/), out = [], commandSpot = true;
+    for (var i = 0; i < words.length; i++) {
+      var raw = words[i], m = raw.match(/^([^\p{L}\p{N}]*)([\p{L}\p{N}']+)([^\p{L}\p{N}]*)$/u);
+      if (!m || /[^\x00-\x7F]/.test(m[2])) { out.push(raw); commandSpot = false; continue; }
+      var w = m[2].toLowerCase(), fix = SHORT_FORMS[w] || null;
+      if (!fix && !/\d/.test(w) && w.length >= 4) fix = (commandSpot && closest(w, TYPO_COMMANDS)) || closest(w, TYPO_WORDS);
+      out.push(m[1] + (fix && fix !== w ? fix : m[2]) + m[3]);
+      // a command can start after "please", "can you", "i want to"
+      commandSpot = /^(?:please|pls|plz|can|could|you|i|want|to|need|kindly|just)$/i.test(w);
+    }
+    return out.join(' ');
   }
 
   function parseCommand(raw, now, lang, repeatTaken) {
@@ -1316,6 +1502,13 @@
     if (sm && sm[1]) return { intent: 'status', target: sm[1].replace(/^(?:go(?:ne)?\s+(?:to|for)\s+(?:the\s+)?)/i, '') };
     var cmd = parseCommandCore(raw, now, lang, repeatTaken);
     if (cmd && cmd.intent === 'create') {
+      // "on 5th, 7th and 12th Dec", "from 1st to 10th Jan", "this week only", "every year": taken out, the rest read as usual
+      var sch = extractSchedule(clean(raw), now || new Date());
+      if (sch) {
+        var cmd2 = parseCommandCore(sch.rest, now, lang, repeatTaken);
+        if (cmd2 && cmd2.intent === 'create' && cmd2.draft && cmd2.draft.title) cmd = cmd2;
+        if (cmd.draft) cmd.draft.schedule = sch;
+      }
       cmd.said = clean(raw);
       applyGoal(cmd.draft, cmd.said, now || new Date());
       // say back the action: "create / make" -> "Creating task …", otherwise "Adding task …"
@@ -1500,8 +1693,8 @@
   return {
     clean: clean, tidy: tidy, fixMishears: fixMishears, isHinglish: indic.isHinglish,
     accentKey: accentKey, accentFix: accentFix, fixOrdinal: fixOrdinal, extractAnyDate: extractAnyDate, correctionTail: correctionTail,
-    draftFromPhrase: draftFromPhrase, deadlineOf: deadlineOf, extractGoal: extractGoal, dayCount: dayCount, findFilters: findFilters, chatCommand: chatCommand, understoodText: understoodText, parseOffRule: parseOffRule,
-    extractRepeat: extractRepeat, isOnce: isOnce, isNoEnd: isNoEnd, nextOccurrence: nextOccurrence, isNthWeekday: isNthWeekday,
+    draftFromPhrase: draftFromPhrase, deadlineOf: deadlineOf, fixTypos: fixTypos, extractGoal: extractGoal, dayCount: dayCount, findFilters: findFilters, chatCommand: chatCommand, understoodText: understoodText, parseOffRule: parseOffRule,
+    extractRepeat: extractRepeat, extractSchedule: extractSchedule, isMonthDayHit: isMonthDayHit, isOnce: isOnce, isNoEnd: isNoEnd, nextOccurrence: nextOccurrence, isNthWeekday: isNthWeekday,
     /** which language a sentence was spoken in: 'gu', 'hi' or 'en' */
     spokenLang: function (t) {
       var s = indic.detect(t);

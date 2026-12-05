@@ -61,9 +61,19 @@
       duplicate: function (p) { return 'You already have ' + q(p.title) + (p.done ? ' (it\'s done)' : '') + '. Want me to add it again?'; },
       added: function (p) {
         // "for tomorrow at 5 PM", but ", every day from 10 AM to 7 PM" / ", before Monday"
-        var w = p.when ? (/^(?:every|weekdays|before|by)(?= |$)/i.test(p.when) ? ', ' : ' for ') + p.when : '';
+        var w = p.when ? (/^(?:every|weekdays|before|by|on)(?= |$)/i.test(p.when) ? ', ' : ' for ') + p.when : '';
         return ['Done! ' + q(p.title) + ' is on your list' + w + '.', 'All set! I added ' + q(p.title) + w + '.', 'Great, ' + q(p.title) + ' is added' + w + '.'];
       },
+      addedByHand: function (p) { return 'Added ' + q(p.title) + (p.when ? ', ' + p.when : '') + '.'; },
+      renamedTask: function (p) { return 'Renamed to ' + q(p.title) + '.'; },
+      breakAddedByHand: function (p) { return 'Added ' + q(p.title) + ' to ' + q(p.parent) + ', ' + p.from + ' to ' + p.to + '.'; },
+      breakRemoved: function (p) { return 'Removed ' + q(p.title) + '.'; },
+      breakNeedsTime: function (p) { return 'Give ' + q(p.title) + ' a time first, then add a break.'; },
+      noDaysOff: function (p) { return 'Got it, ' + q(p.title) + ' has no regular days off now.'; },
+      holidayAddedByHand: function (p) { return 'Got it, no ' + q(p.title) + ' on ' + p.day + '.'; },
+      holidayRemovedByHand: function (p) { return 'Removed the holiday on ' + p.day + ' for ' + q(p.title) + '.'; },
+      savedTask: function (p) { return 'Saved ' + q(p.title) + (p.when ? ', ' + p.when : '') + '.'; },
+      needName: function () { return 'Please give the task a name.'; },
       deletedNow: function (p) { return ['Deleted ' + q(p.title) + '. Say "undo" if you didn\'t mean that.', 'Removed ' + q(p.title) + '. Say "undo" to bring it back.']; },
       restoredIt: function (p) { return 'No problem, ' + q(p.title) + ' is back on your list.'; },
       confirmDeleteLast: function (p) { return 'Do you want to delete the last task, ' + q(p.title) + '?'; },
@@ -108,6 +118,9 @@
       notATaskKnown: function () { return 'You told me before that this is not a task, so I left it. If you meant a command, say "that means" and the command.'; },
       historyNone: function () { return "We haven't talked yet. Try \"what should I do today?\""; },
       historyList: function (p) { return 'Recently you said ' + p.list + '. I remember the last ' + Math.min(p.n, 100) + ' things we talked about.'; },
+      breakNow: function (p) { return "It's " + p.at + ', ' + p.title.toLowerCase() + ' until ' + p.end + '. Enjoy!'; },
+      breakOver: function (p) { return 'Break\'s over: back to ' + q(p.parent) + (p.until ? ' (until ' + p.until + ')' : '') + '.'; },
+      prefSet: function (p) { return p.what + (p.what === 'The morning summary' ? ' is ' : ' are ') + (p.on ? 'on.' : 'off.'); },
       morningBrief: function (p) { return 'Good morning! Today you have ' + p.list + (p.more ? ', and ' + p.more + ' more' : '') + '.'; },
       remindSoon: function (p) { return 'Reminder: ' + q(p.title) + ' at ' + p.at + ', in ' + p.mins + (p.mins === 1 ? ' minute.' : ' minutes.'); },
       remindNow: function (p) { return "It's " + p.at + ', time for ' + q(p.title) + (p.end ? ' (until ' + p.end + ')' : '') + '.'; },
@@ -191,7 +204,7 @@
       offTomorrow: function (p) { return 'Reminder: tomorrow is a holiday from ' + q(p.title) + (p.reason === 'holiday' ? '' : ' (' + p.reason + ')') + '.'; },
       askExtra: function () { return 'Want a few extra days to finish it, like 3 days?'; },
       howManyDays: function () { return 'How many extra days? For example, 2 days or 3 days.'; },
-      staysMissed: function (p) { return 'Alright, ' + q(p.title) + ' stays in Missed.'; },
+      staysMissed: function (p) { return 'Alright, ' + q(p.title) + ' stays in Overdue.'; },
       extended: function (p) { return 'Done! ' + q(p.title) + ' has ' + p.n + ' extra ' + (p.n === 1 ? 'day' : 'days') + '. It is now due ' + p.when + '.'; },
       statusDone: function (p) { return 'Yes! You finished ' + q(p.title) + ' ' + p.at + (p.late ? ', a little late' : '') + '.'; },
       statusMissed: function (p) { return 'No, ' + q(p.title) + ' was missed' + (p.when ? ' (it was due ' + p.when + ')' : '') + '.'; },
@@ -483,10 +496,10 @@
       assistant: 'Assistant', youSaid: 'You said', heardPlaceholder: 'Your words will appear here.',
       reply: 'Assistant', greeting: 'Hi! Press the microphone or the space bar, then say something like “Add a task to buy milk tomorrow.”',
       thingsToSay: 'Things you can say', recent: 'Recent', noCommands: 'No commands yet.', myTasks: 'My tasks',
-      pending: 'To do', completed: 'Completed', missed: 'Missed', missedEmpty: 'Nothing missed.', missedNoMatch: 'No missed tasks match.', filterMissed: 'missed',
-      row_missed: 'Missed', badge_missed: 'Missed', badge_late: 'Late', badge_doneLate: 'Done late',
-      missedDays: function (p) { return p.n === 1 ? '1 day' : p.n + ' days'; }, dueToday: 'Due today', overdue: 'Late',
-      keys: 'Tap <kbd>Space</kbd> to start or stop listening · <b>hold</b> it while you talk in a noisy room', bgIgnored: '(ignored a background voice)',
+      pending: 'Active', completed: 'Completed', missed: 'Overdue', missedEmpty: 'Nothing overdue. Nice!', missedNoMatch: 'No overdue tasks match.', filterMissed: 'overdue',
+      row_missed: 'Missed days', badge_missed: 'Overdue', badge_late: 'Past due', badge_doneLate: 'Completed late',
+      missedDays: function (p) { return p.n === 1 ? '1 day' : p.n + ' days'; }, dueToday: 'Due today', overdue: 'Past due',
+      keys: '<kbd>Space</kbd> to talk · <b>hold</b> it in a noisy room', bgIgnored: '(ignored a background voice)',
       pendingEmpty: 'No pending tasks. Say “Add a task to …”', doneEmpty: 'Nothing completed yet.',
       pendingNoMatch: 'No pending matches.', doneNoMatch: 'No completed matches.',
       searchShowing: function (p) { return 'Showing ' + p.n + ' result' + (p.n === 1 ? '' : 's') + ' for “' + p.q + '”. Say “clear search” to see all tasks.'; },
@@ -496,8 +509,8 @@
       repeat_daily: 'Every day', repeat_weekdays: 'Mon–Fri', repeat_weekly: 'Every week', repeat_monthly: 'Every month', until: 'until', off: 'off',
       row_when: 'When', row_nextOff: 'Next holiday', badge_offToday: 'Holiday today', badge_offTomorrow: 'Holiday tomorrow', row_next: 'Next', row_breaks: 'Breaks', row_off: 'Days off', row_holidays: 'Holidays', row_ends: 'Ends', row_goal: 'Goal', row_note: 'Note',
       anyTime: 'Any time', noDate: 'No date yet', before: 'Before', by: 'By', daysLeft: function (p) { return p.n === 0 ? 'last day' : p.n === 1 ? '1 day left' : p.n + ' days left'; },
-      badge_repeat: 'Routine', badge_goal: 'Goal', badge_deadline: 'Deadline', badge_today: 'Today', badge_overdue: 'Overdue', badge_once: 'One-time',
-      grp_late: 'Late: did you do these?', grp_today: 'Today', grp_tomorrow: 'Tomorrow', grp_repeat: 'Routine', grp_upcoming: 'Later', grp_goal: 'Goals', grp_someday: 'No date',
+      badge_repeat: 'Recurring', badge_goal: 'Goal', badge_deadline: 'Deadline', badge_today: 'Today', badge_overdue: 'Overdue', badge_once: 'One-time',
+      grp_late: 'Past due', grp_today: 'Today', grp_tomorrow: 'Tomorrow', grp_repeat: 'Recurring', grp_upcoming: 'Upcoming', grp_goal: 'Goals', grp_someday: 'Someday',
       listening: 'Listening…', idle: 'Not listening', speaking: 'Speaking…', working: 'Working on it…', requesting: 'Requesting microphone…',
       micBlocked: 'Microphone blocked', language: 'Language',
       noVoice: 'No English text-to-speech voice is installed, so replies are shown as text only.',
@@ -610,8 +623,21 @@
         case 'weekly': case 'days': return every + joinList(days.map(function (d) { return D[d]; }), and);
         case 'nth': return month + joinList((task.repeatNth || []).map(function (n) { return n === -1 ? (hi ? 'आखिरी' : 'છેલ્લો') : String(n); }), and) + ' ' + D[days[0]];
         case 'monthly': return month + (task.monthDay ? task.monthDay + (hi ? ' तारीख' : ' તારીખે') : '').trim();
+        case 'yearly': return hi ? 'हर साल' : 'દર વર્ષે';
+        case 'monthdays': return month + joinList((task.repeatDays || []).map(String), and) + (hi ? ' तारीख' : ' તારીખે');
       }
       return '';
+    }
+    if (task.repeat === 'dates') {
+      // "On Dec 7, 9 & 12" (only those days)
+      var ds = (task.repeatDays || []).slice().sort().map(function (k) { var p = k.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); });
+      if (!ds.length) return '';
+      var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      var oneMonth = ds.every(function (d) { return d.getMonth() === ds[0].getMonth(); });
+      var parts = oneMonth ? ds.map(function (d, i) { return i ? String(d.getDate()) : MON[d.getMonth()] + ' ' + d.getDate(); })
+        : ds.map(function (d) { return MON[d.getMonth()] + ' ' + d.getDate(); });
+      if (ds.length > 5) return (short ? 'On ' : 'on ') + ds.length + ' days from ' + MON[ds[0].getMonth()] + ' ' + ds[0].getDate();
+      return (short ? 'On ' : 'on ') + joinList(parts, short ? ' & ' : ' and ');
     }
     var name = function (d) { return short ? EN_DAYS[d].slice(0, 3) : EN_DAYS[d]; };
     var andW = short ? ' & ' : ' and ';
@@ -621,6 +647,8 @@
       case 'weekly': case 'days': return (short ? 'Every ' : 'every ') + joinList(days.map(name), andW);
       case 'nth': return (short ? 'Every ' : 'every ') + joinList((task.repeatNth || []).map(enOrd), andW) + ' ' + name(days[0]) + (short ? '' : ' of the month');
       case 'monthly': return (short ? 'Every month' : 'every month') + (task.monthDay ? ' on the ' + enOrd(task.monthDay) : '');
+      case 'monthdays': return (short ? 'Every month on the ' : 'every month on the ') + joinList((task.repeatDays || []).map(enOrd), andW);
+      case 'yearly': return (short ? 'Every year' : 'every year') + (task.due ? ' on ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][new Date(task.due).getMonth()] + ' ' + new Date(task.due).getDate() : '');
     }
     return '';
   }

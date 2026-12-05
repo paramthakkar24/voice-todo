@@ -54,6 +54,47 @@ Examples: "कल शाम 5 बजे दूध लेने का टास�
 | `js/assistant.js` | Runs the conversation: follow-up questions, delete and duplicate confirmations, "which one?", "it" |
 | `js/app.js` | Browser layer: Web Speech recognition, speech synthesis, mic permission, waveform, rendering |
 
+## Three ways to do everything
+
+Voice and typing go to the same assistant (typing = what you would say). By hand = buttons and the form.
+
+| Feature | Voice | Typing | By hand |
+|---|---|---|---|
+| Add a task | ✓ | ✓ (type box, quick-add line) | ✓ + Add task form |
+| Date, time, end time | ✓ | ✓ | ✓ quick dates, time menu |
+| Repeat (every day, weekdays, week, month) | ✓ | ✓ | ✓ Repeat menu |
+| Rename / change time / note | ✓ | ✓ | ✓ click the name, ✎ form |
+| Mark done / not done | ✓ | ✓ | ✓ the circle |
+| Delete (+ undo) | ✓ | ✓ | ✓ 🗑 + Undo pop-up |
+| Undo the last change | ✓ | ✓ | ✓ Undo button |
+| Breaks inside a task | ✓ | ✓ | ✓ Breaks in the ✎ form |
+| Days off / holidays | ✓ | ✓ | ✓ Days off, Holidays in the ✎ form |
+| Reminder time, alarm sound | ✓ ("remind me 30 minutes before") | ✓ | ✓ Reminder menu, Alarm tick |
+| Reminders on / off | ✓ | ✓ | ✓ bell in the header |
+| Extra days for a missed task | ✓ | ✓ | ✓ "+2 days to finish" |
+| Find / filter | ✓ | ✓ (with suggestions) | ✓ tabs, ✕ clears a search |
+| Plan my day, free time, best time, clashes, progress | ✓ | ✓ | — (ask by voice or typing) |
+| Teach a phrase ("that means …") | ✓ | ✓ | — |
+
+## By hand: mouse, keyboard and typing
+
+Voice is optional; everything also works by hand, and "undo" covers both.
+- **Type** in the box under the mic (press **/** to jump there) and press Enter: understood exactly like speech, with
+  spelling mistakes in command and day words fixed ("delte gym tomorow" → "delete gym tomorrow", "tmrw", "2moro", "b4").
+  Suggestions appear while you type (your task names after "delete", "mark", "find"…): ↑/↓ to choose, Tab to accept.
+- **Quick add** line at the top of the To do list: "Pay bill tomorrow 5 pm" + Enter.
+- **+ Add task** (and **✎** on a card) opens a form: name; date with quick **Today / Tomorrow / Next week / No date**
+  buttons or a date picker; a **time menu** (Morning 9 AM, Noon, Afternoon 3 PM, Evening 6 PM, Night 9 PM, or an exact
+  time) and an end time; **Repeat** (does not repeat, every day, weekdays, every week, every month); **Reminder** (at the
+  time, 5 / 10 / 15 / 30 min or 1 hour before, or none); **Alarm sound** with the reminder; note.
+- On each task: click the **circle** for done / not done, click the **name** to rename it there (Enter saves, Esc
+  cancels), click the **time** chip or **✎** to change the time, **🗑** deletes (with an **Undo** pop-up), **▾** shows the
+  details (breaks, days off, holidays, note). A missed task has **+2 days to finish**.
+- **Undo** button next to the type box, **✕** clears a search, **←/→** switch the To do / Missed / Completed tabs,
+  the **bell** in the header turns reminders on or off.
+- Everything is reachable with **Tab**; Enter or Space presses the focused button. Space starts the mic when nothing
+  (or a button you just clicked) has focus.
+
 ## Dashboard
 
 - Three tabs: **To do**, **Missed** and **Completed**, each with a count. Click them, or say "show missed tasks",
@@ -265,3 +306,51 @@ After 5 PM the assistant says "Reminder: tomorrow is a holiday from "Work" (Sund
 - Several tasks at once: "delete first and second", "remove task 1 and 3", "mark both as done", "delete all completed tasks",
   or answer "which one?" with "first and second" / "both" / "all of them". Deleting several tasks asks once to confirm.
 - "Help" / "Stop listening"
+
+## Look and settings
+
+- Header: 🌐 **language dropdown** (English, Mix, हिंदी, ગુજરાતી), **theme** button (Auto → Light → Dark, remembered),
+  **Reminders** bell menu (task, break, holiday reminders and morning summary on/off, default lead time).
+- Break reminders: before, at the start ("lunch break until 1:30 PM") and at the end ("Break's over: back to Work").
+  Cards show the break state: "On lunch break · until 1:30 PM", "Next: Tea break 4 PM", "Breaks done for today".
+- A repeating task on a holiday shows **Holiday today** on its card.
+- By voice or typing: "stop break reminders", "turn off holiday reminders", "stop the morning summary", "turn on break reminders".
+- **Chat assistant** on the left, tasks on the right; on a computer the page fits the screen (each side scrolls on its own).
+  A new chat starts with "What's on the agenda today?" and starter buttons. Your words are blue bubbles on the right,
+  the assistant's replies on the left, and the newest reply is the big one. While listening the box at the bottom says
+  "Listening… speak now", shows a small waveform and your words as you talk. Mic and Send sit inside that box;
+  *Things you can say* and *Undo* are at the top of the chat. On a phone the chat sits above the tasks.
+- **Add / Edit form**: Task · Date (Today, Tomorrow, calendar) · **Repeat** right under it (Once, Every Day, Working Days,
+  This Week = every day until Sunday, This Month = every day until the month's last day) · Time · **Reminder** (its own field,
+  with Alarm Sound). Breaks show once a time is set, Days Off & Holidays once a repeat is chosen, in Add too: adding one
+  saves the task first and the form stays open. Repeats made by voice ("every Monday", "for 30 days") show as their own chip and are kept as they are.
+- **Task card**: name and status badges on top; time chip, "Until …" for a repeat that ends, and More Details on the left
+  with Edit · Delete on the right of one bottom line. Labels use Title Case ("Add Task", "Past Due"); sentences and replies stay normal.
+- **Schedules, three ways (voice, typing, by hand)**:
+  - **When** (one section for the day and the repeat): Today · Tomorrow · Working Days · Every Day · Pick Day / Date.
+    Pick Day / Date has a Days | Dates switch: Days = Mon–Sun buttons, Dates = a month calendar (tap one or several). Tap a chosen chip again to clear it.
+  - **For** (Once is the default): Once (this week, or for Pick Dates only those dates) · This Month · This Year (to 31 Dec) · Always (until you turn it off).
+    Pick Dates + This Month / This Year / Always = those dates every month. Picking the 29th–31st to repeat shows a notice:
+    not every month has it, so "Use Last Day" (Apr 30, Feb 28) or "Change Date".
+  - Said or typed: "add yoga on 5th, 7th and 12th December at 7 am", "add exam prep from 1st to 10th January at 6 pm",
+    "add trip between 20 and 25 December", "add gym every Monday and Friday until end of month",
+    "add walk every day this week only", "add pay bills every month on the 1st and 15th", "add mom birthday every year on March 5".
+- **Days off & holidays** show only for a long schedule: Every Day / Working Days, 3+ picked days a week, picked days or dates
+  set to Always / This Year, or a range of a week or more. Weekday "days off" only for Every Day / Working Days (with Pick Day / Date
+  you just leave that day out), so the section is just **Holidays** there. Holidays: pick in the calendar (one, many, a range) or
+  type in the box ("25–31 Dec", "26, 27 Jan"). By voice / typing: "holiday from 25 to 31 December for work",
+  "add holiday 25, 26 and 27 December for work", "no work from 25th to 31st December", "mark 25 December as holiday";
+  right after adding a repeating task, "holiday on 25 Dec" means that task. No reminders on holidays.
+- **Calendar** for every date (task date, holidays): month view, today ringed, arrow keys / PageUp / PageDown,
+  quick Today · Tomorrow · Next week, and clear.
+- **Scroll-wheel clock** for every time (From / To, break start / end): hour · minute · AM/PM wheels you scroll with the
+  mouse wheel, finger or arrow keys; quick 9 AM · 1 PM · 6 PM. "To" starts one hour after "From".
+  Both pickers are plain JavaScript (`js/pickers.js`, no library), follow light/dark, and keep the form values as before.
+
+## Names on the board
+
+- Tabs: **Active**, **Overdue** (missed tasks), **Completed**. Sections in Active: **Past due** (time passed, not answered),
+  **Today**, **Tomorrow**, **Upcoming**, **Goals**, **Someday** (no date). Badges: Recurring, Goal, Deadline, Past due, Overdue,
+  Completed late, "3 missed days". Voice still understands "missed", "late", "show missed tasks".
+- Days off in the ✎ form: tap the days (Mon … Sun); each is **Every week**, or tap which weeks (1st, 2nd, 3rd, 4th),
+  e.g. Sat → 2nd + 4th for "2nd and 4th Saturday". Holidays: pick a date, Add holiday.

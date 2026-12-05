@@ -972,3 +972,110 @@ test('MEMORY: answers to "is this a task?" are remembered across a refresh; "wha
   assert.match(say('chalo yaar'), /^You told me before that this is not a task/);
   assert.match(say('what did i ask before'), /^Recently you said "Chalo yaar" \(10 AM\), "Groceries" \(10 AM\)/);
 });
+
+test('BY HAND: add / edit with repeat, own reminder time and alarm; rename; done; delete + undo', () => {
+  let now = new Date(2026, 11, 4, 9, 0);
+  const store = createStore(memoryStorage());
+  const bot = createAssistant({ store, now: () => now, askSchedule: false, lang: 'en' });
+  let r = bot.manual({ type: 'add', patch: { title: 'morning walk', date: '2026-12-04', time: '18:00', end: '', repeat: 'daily', remind: '30', alarm: true, description: '' } });
+  assert.equal(r.say, 'Added "Morning walk", every day at 6 PM.');
+  const w = store.all()[0];
+  assert.deepEqual([w.repeat, w.remindBefore, w.alarm, w.noRemind], ['daily', 30, true, false]);
+  now = new Date(2026, 11, 4, 17, 31);
+  const rem = bot.checkDue();
+  assert.equal(rem.say, 'Reminder: "Morning walk" at 6 PM, in 29 minutes.');    // its own 30 minutes, not the default 10
+  assert.equal(rem.alarm, true);
+  r = bot.manual({ type: 'rename', id: w.id, title: 'evening walk' });
+  assert.equal(r.say, 'Renamed to "Evening walk".');
+  r = bot.manual({ type: 'toggle', id: w.id });
+  assert.match(r.say, /^Nice work!/);
+  r = bot.manual({ type: 'edit', id: w.id, patch: { title: 'Evening walk', date: '2026-12-05', time: '19:00', end: '', repeat: 'none', remind: 'off', alarm: false, description: 'park' } });
+  assert.equal(r.say, 'Saved "Evening walk", tomorrow at 7 PM.');
+  assert.deepEqual([store.get(w.id).repeat, store.get(w.id).noRemind, store.get(w.id).description], [null, true, 'park']);
+  r = bot.manual({ type: 'delete', id: w.id });
+  assert.equal(store.all().length, 0);
+  assert.equal(bot.handle('undo').say, 'No problem, "Evening walk" is back on your list.');
+  assert.equal(store.all().length, 1);
+});
+
+test('BREAK REMINDERS and separate switches: break start / end, holiday, morning summary each on or off', () => {
+  let now = new Date(2026, 11, 3, 9, 0);   // Thursday
+  const memory = memoryStorage(), store = createStore(memoryStorage());
+  const bot = createAssistant({ store, now: () => now, askSchedule: false, lang: 'en', memory });
+  bot.handle('add work every weekday 10 am to 7 pm');
+  bot.handle('add lunch break to work at 1 to 1:30');
+  const tick = () => { const r = bot.checkDue(); return r ? r.say : null; };
+  assert.equal(bot.handle('stop morning summary').say, 'The morning summary is off.');
+  now = new Date(2026, 11, 3, 12, 52);
+  assert.equal(tick(), 'Reminder: "Lunch break" at 1 PM, in 8 minutes.');
+  now = new Date(2026, 11, 3, 13, 1);
+  assert.equal(tick(), "It's 1 PM, lunch break until 1:30 PM. Enjoy!");
+  now = new Date(2026, 11, 3, 13, 31);
+  assert.equal(tick(), 'Break\'s over: back to "Work" (until 7 PM).');
+  assert.equal(bot.handle('turn off break reminders').say, 'Break reminders are off.');
+  now = new Date(2026, 11, 3, 19, 31);
+  assert.match(tick(), /did you finish "Work"/);                 // the day's work: answered
+  bot.handle('yes');
+  now = new Date(2026, 11, 4, 12, 52);
+  assert.equal(tick(), null);                                   // no break reminder now
+  assert.equal(bot.handle('turn on break reminders').say, 'Break reminders are on.');
+  bot.handle('every saturday and sunday off');
+  assert.equal(bot.handle('stop holiday reminders').say, 'Holiday reminders are off.');
+  now = new Date(2026, 11, 4, 17, 0);                           // Friday evening: tomorrow is off, but holiday reminders are off
+  assert.equal(tick(), null);
+  assert.deepEqual([bot.prefs().reminders, bot.prefs().breakReminders, bot.prefs().holidayReminders, bot.prefs().morningBrief], [true, true, false, false]);
+  assert.match(bot.handle('stop reminders').say, /^Done, reminders are off/);    // all at once
+  assert.deepEqual([bot.prefs().reminders, bot.prefs().breakReminders, bot.prefs().holidayReminders, bot.prefs().morningBrief], [false, false, false, false]);
+});
+
+test('A NEW TASK WHILE ASKED "Should I add X?": it is added, then the question comes back', () => {
+  const { bot, store } = setup();
+  assert.match(bot.handle('call mom').say, /^Should I add "Call mom"/);
+  const r = bot.handle('dentist on december 12 at 4 pm');
+  assert.match(r.say, /"Dentist" is on your list for December 12 at 4 PM\. Now, back to my question: should I add "Call mom"/);
+  assert.match(bot.handle('yes').say, /"Call mom" is on your list/);
+  assert.deepEqual(store.all().map((t) => t.title).sort(), ['Call mom', 'Dentist']);
+});
+
+test('SCHEDULES BY VOICE: several dates, a range, "this week only", "until end of month", every year', () => {
+  const { bot, store } = setup(undefined, { now: () => new Date(2026, 11, 5, 9, 0) });
+  const get = (title) => store.all().find((t) => t.title === title);
+  assert.match(bot.handle('add yoga on 5th 7th and 12th december at 7 am').say, /"Yoga" is on your list, on Dec 5, 7 and 12 at 7 AM\./);
+  assert.deepEqual(get('Yoga').repeatDays, ['2026-12-05', '2026-12-07', '2026-12-12']);
+  assert.ok(bot.occurrenceOn(get('Yoga'), new Date(2026, 11, 7)) && !bot.occurrenceOn(get('Yoga'), new Date(2026, 11, 8)));
+  assert.match(bot.handle('add exam prep from 1st to 10th january at 6 pm').say, /"Exam prep" is on your list, every day at 6 PM until January 10\./);
+  assert.match(bot.handle('add gym every monday and friday until end of month').say, /every Monday and Friday until December 31/);
+  assert.match(bot.handle('add walk every day this week only at 7 am').say, /every day at 7 AM until December 6/);
+  assert.match(bot.handle('add trip between 20 and 25 december').say, /every day until December 25/);
+  assert.match(bot.handle('add mom birthday every year on march 5').say, /"Mom birthday" is on your list, every year on Mar 5\./);
+  assert.equal(get('Mom birthday').repeat, 'yearly');
+  assert.ok(bot.occurrenceOn(get('Mom birthday'), new Date(2028, 2, 5)));
+  assert.ok(!/from|until|every|between/i.test(store.all().map((t) => t.title).join(' ')), 'titles stay clean: ' + store.all().map((t) => t.title));
+});
+
+test('DATES OF EVERY MONTH: 1st and 15th; a 31st falls on the last day of shorter months', () => {
+  const { bot, store } = setup(undefined, { now: () => new Date(2026, 11, 5, 9, 0) });
+  assert.match(bot.handle('add pay bills every month on the 1st and 15th at 10 am').say, /"Pay bills" is on your list, every month on the 1st and 15th at 10 AM\./);
+  const t = store.all()[0];
+  assert.equal(t.repeat, 'monthdays');
+  assert.equal(new Date(t.due).getDate(), 15);                       // Dec 5 today: next is the 15th
+  assert.ok(bot.occurrenceOn(t, new Date(2027, 0, 1)) && !bot.occurrenceOn(t, new Date(2027, 0, 2)));
+  bot.manual({ type: 'add', patch: { title: 'Rent', date: '2027-01-31', repeat: 'monthdays', monthDays: [31] } });
+  const r = store.all().find((x) => x.title === 'Rent');
+  assert.ok(bot.occurrenceOn(r, new Date(2027, 1, 28)), 'Feb 28 stands in for the 31st');
+  assert.ok(bot.occurrenceOn(r, new Date(2027, 3, 30)), 'Apr 30 stands in for the 31st');
+  assert.ok(!bot.occurrenceOn(r, new Date(2027, 3, 29)));
+});
+
+test('HOLIDAYS BY VOICE: a range, a list, "as holiday"; no reminder on those days', () => {
+  let now = new Date(2026, 11, 5, 9, 0);
+  const { bot, store } = setup(undefined, { now: () => now });
+  bot.handle('add work every monday wednesday and friday 10 am to 7 pm');
+  assert.match(bot.handle('holiday from 25 to 31 december for work').say, /^Done, no "Work" from Dec 25 to Dec 31 \(7 days\)\./);
+  assert.match(bot.handle('add holiday 4, 5 and 6 january for work').say, /no "Work" from Jan 4 to Jan 6 \(3 days\)/);
+  assert.match(bot.handle('mark 8 january as holiday').say, /no "Work" on January 8/);
+  const w = store.all().find((t) => t.title === 'Work');
+  assert.ok(!bot.occurrenceOn(w, new Date(2026, 11, 25)) && bot.occurrenceOn(w, new Date(2026, 11, 23)));
+  now = new Date(2026, 11, 25, 9, 50);
+  assert.match(bot.checkDue().say, /no "Work" today, it's your holiday/);
+});
