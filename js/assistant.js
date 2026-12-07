@@ -3280,6 +3280,15 @@
       setLang: function (l) { state.lang = l; state.replyLang = null; },
       parse: parse,
       hasPending: function () { return !!state.pending; },
+      /** Can the app handle these words itself? (a question is waiting, a known command or phrase) If not, the AI may. */
+      understands: function (text) {
+        var c = nlu.clean(text || '');
+        if (!c || state.pending) return true;
+        if (learned.phrases[phraseKey(c)]) return true;
+        if (/^(?:that|it|this)\s+means\b|^(?:i meant|what i meant)\b/i.test(c)) return true;
+        var cmd = parse(c);
+        return cmd.intent !== 'unknown' && cmd.intent !== 'empty';
+      },
       /**
        * How well a recogniser guess fits the conversation right now (higher = better).
        * Used to choose among the recogniser's alternative transcripts, which helps

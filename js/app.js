@@ -32,6 +32,10 @@
     store: store, lang: LANGS[savedLang] ? savedLang : 'en', memory: storage,
     vary: settings.vary !== false, askSchedule: settings.askSchedule !== false
   });
+  // smart replies + a natural voice (OpenRouter, through the app's /api); off when the server has no key
+  var ai = VT.ai.createAi({ store: store, assistant: assistant, storage: storage });
+  if (!settings.noAi) ai.probe();
+  var aiBusy = false;
   function lang() { return assistant.getLang(); }
   function L(key, params) { return VT.i18n.ui(lang(), key, params); }
   // English uses the Indian-English model (en-IN): it is trained on Indian accents
@@ -301,8 +305,10 @@
   }
   /** The user started talking: stop speaking right away and listen. */
   function interruptSpeech() {
-    if (!speaking || !synth) return;
+    if (!speaking) return;
     sayingText = '';
+    if (stopNatural) { stopNatural(); return; }
+    if (!synth) return;
     synth.cancel();          // onend/onerror finishes the reply ("done")
   }
 
@@ -317,8 +323,62 @@
     try { localStorage.setItem(VOICE_KEY, JSON.stringify(voicePrefs)); } catch (e) { /* ignore */ }
   }
 
+  /* the natural voice (OpenRouter); the browser's own voice if it isn't there or fails */
+  var stopNatural = null, speakToken = 0;
   function speak(text, after, sayLang) {
     if (voicePrefs.mute) { if (after) after(); return; }   // "be quiet": replies on screen only
+    var sl = sayLang || 'en';
+    speakToken++;
+    if (stopNatural) stopNatural(true);
+    if (!text || sl !== 'en' || !ai.voiceReady()) return speakSynth(text, after, sl);
+    var token = speakToken, finished = false, audio = null, url = null;
+    speaking = true;
+    if (!bargeIn) pauseRecognition();
+    if (synth) synth.cancel();
+    sayingText = text; sayingStart = Date.now(); sayingChar = 0;
+    lastSaid = text; lastSaidEnd = Date.now() + 60000;
+    setStatus('speaking');
+    updateMicButton();
+    var safety = setTimeout(function () { finish(); }, Math.min(60000, 9000 + text.length * 95));
+    function cleanup() {
+      clearTimeout(safety);
+      if (audio) { try { audio.pause(); } catch (e) { /* ignore */ } audio.onended = audio.onerror = null; }
+      if (url) { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }
+      if (stopNatural === stopper) stopNatural = null;
+    }
+    function finish() {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      speaking = false;
+      sayingText = '';
+      lastSaidEnd = Date.now();
+      resumeAfterSpeech();
+      if (after) after();
+    }
+    function fallback() {                    // no natural voice this time: the browser's voice
+      if (finished || token !== speakToken) return;
+      finished = true; cleanup(); speaking = false;
+      speakSynth(text, after, sl);
+    }
+    function stopper(replaced) { if (replaced) { finished = true; cleanup(); } else finish(); }
+    stopNatural = stopper;
+    ai.voice(text).then(function (blob) {
+      if (finished || token !== speakToken) return;
+      if (!blob) return fallback();
+      url = URL.createObjectURL(blob);
+      audio = new Audio(url);
+      audio.volume = voicePrefs.volume;
+      audio.playbackRate = Math.max(0.7, Math.min(1.5, voicePrefs.rate / 1.1));   // "speak slower / faster"
+      audio.ontimeupdate = function () { if (audio.duration) sayingChar = Math.floor(text.length * audio.currentTime / audio.duration); };
+      audio.onended = finish;
+      audio.onerror = fallback;
+      var pl = audio.play();
+      if (pl && pl.catch) pl.catch(fallback);
+    });
+  }
+
+  function speakSynth(text, after, sayLang) {
     var sl = sayLang || 'en';
     var voice = voices[sl];
     // no voice for this language (e.g. Gujarati in Chrome): reply as text only
@@ -647,6 +707,7 @@
       if (!wantListening) { releaseMic(); return; }
       if (/blocked|microphone|insecure/i.test(ui.banner.textContent)) hideBanner();
       if (synth) synth.cancel();
+      if (stopNatural) stopNatural(true);
       speaking = false;
       setStatus('listening');
       startRecognition();
@@ -758,6 +819,7 @@
     clearTimeout(restartTimer);
     if (recognition) { try { recognition.abort(); } catch (e) { /* ignore */ } }
     if (!silent && synth) { synth.cancel(); speaking = false; }
+    if (!silent && stopNatural) { stopNatural(true); speaking = false; }
     releaseMic();
     if (!silent) setStatus('idle');
     updateMicButton();
@@ -774,7 +836,19 @@
     text = collapseRepeats(text);
     closeAnsweredToasts();
     setStatus('processing', L('working'));
-    var res = assistant.handle(text);
+    if (!aiBusy && ai.wants(text)) {
+      aiBusy = true;
+      showHeard(text, false);
+      ai.ask(text).then(function (r) {
+        aiBusy = false;
+        if (!r) return finishTurn(assistant.handle(text), raw, text, src);   // no AI answer: as before
+        finishTurn({ say: r.say, kind: r.kind, changedId: r.changedId, highlightIds: r.highlightIds, understood: text, replyLang: 'en', ai: r }, raw, text, src);
+      });
+      return;
+    }
+    finishTurn(assistant.handle(text), raw, text, src);
+  }
+  function finishTurn(res, raw, text, src) {
     var understood = res.understood || text;
     showHeard(understood, false);
     ui.heard.title = understood !== text ? 'Heard: ' + text : '';
@@ -785,7 +859,9 @@
     render();
     showReply(res.say, res.kind);
     addLog(understood, res.say);
-    logHist('chat', { from: src, said: raw, collapsed: text !== raw ? text : undefined, understood: understood !== text ? understood : undefined, reply: res.say, replyKind: res.kind });
+    logHist('chat', { from: src, said: raw, collapsed: text !== raw ? text : undefined, understood: understood !== text ? understood : undefined, reply: res.say, replyKind: res.kind,
+      ai: res.ai ? { model: res.ai.model, calls: res.ai.calls } : undefined });
+    if (!res.ai) ai.note(understood, res.say);
     if (res.stopListening) {
       wantListening = false;
       pauseRecognition();

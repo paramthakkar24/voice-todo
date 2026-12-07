@@ -17,6 +17,8 @@ const PUBLIC = new Set(['index.html', 'styles.css']);
 
 http.createServer((req, res) => {
   let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '') || 'index.html';
+  // the same /api routes as on Vercel (they need OPENROUTER_API_KEY in the environment)
+  if (rel === 'api/ai' || rel === 'api/tts') return require(path.join(ROOT, rel + '.js'))(req, res);
   const file = path.normalize(path.join(ROOT, rel));
   const allowed = file.startsWith(ROOT + path.sep) && (PUBLIC.has(rel) || /^js[\\/][\w-]+\.js$/.test(rel));
   if (!allowed) { res.writeHead(404); return res.end('Not found'); }
