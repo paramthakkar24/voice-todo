@@ -67,26 +67,33 @@ module.exports = async function handler(req, res) {
   });
   messages.push({ role: 'user', content: text });
 
-  const payload = { model: CHAT_MODELS[0], messages, tools: TOOLS, tool_choice: 'auto', temperature: 0.4, max_tokens: 400 };
-  if (CHAT_MODELS.length > 1) payload.models = CHAT_MODELS;   // OpenRouter tries the next one if a model is down or busy
-
-  let r;
-  try {
-    r = await fetch(BASE + '/chat/completions', { method: 'POST', headers: orHeaders(), body: JSON.stringify(payload) });
-  } catch (e) {
-    return sendJson(res, 502, { error: 'network' });
+  // try the models in order: a busy, slow or empty one is skipped quickly
+  let limited = false, lastError = 'upstream';
+  for (const model of CHAT_MODELS) {
+    const payload = { model, messages, tools: TOOLS, tool_choice: 'auto', temperature: 0.4, max_tokens: 400 };
+    let r;
+    try {
+      r = await fetch(BASE + '/chat/completions', { method: 'POST', headers: orHeaders(), body: JSON.stringify(payload), signal: AbortSignal.timeout(12000) });
+    } catch (e) { lastError = 'network'; continue; }
+    if (r.status === 429) {
+      // the free daily limit is used up (every model) → stop; only this model busy → the next one
+      const why = await r.text().catch(() => '');
+      if (/per[- ]?day|daily/i.test(why)) { limited = true; break; }
+      lastError = 'busy'; continue;
+    }
+    if (!r.ok) { lastError = 'upstream'; continue; }
+    let data;
+    try { data = await r.json(); } catch (e) { continue; }
+    const msg = data && data.choices && data.choices[0] && data.choices[0].message || {};
+    const calls = (msg.tool_calls || []).map((c) => {
+      let args = {};
+      try { args = JSON.parse(c.function && c.function.arguments || '{}'); } catch (e) { args = {}; }
+      return { name: c.function && c.function.name, args };
+    }).filter((c) => TOOLS.some((t) => t.function.name === c.name));
+    const say = typeof msg.content === 'string' ? msg.content.replace(/[*_#`]/g, '').trim() : '';
+    if (!calls.length && !say) { lastError = 'empty'; continue; }   // said nothing: ask the next model
+    return sendJson(res, 200, { say, calls, model: data.model || model });
   }
-  if (r.status === 429) return sendJson(res, 429, { error: 'limit' });   // the free daily limit is used up
-  if (!r.ok) return sendJson(res, 502, { error: 'upstream', status: r.status });
-
-  let data;
-  try { data = await r.json(); } catch (e) { return sendJson(res, 502, { error: 'bad-json' }); }
-  const msg = data && data.choices && data.choices[0] && data.choices[0].message || {};
-  const calls = (msg.tool_calls || []).map((c) => {
-    let args = {};
-    try { args = JSON.parse(c.function && c.function.arguments || '{}'); } catch (e) { args = {}; }
-    return { name: c.function && c.function.name, args };
-  }).filter((c) => TOOLS.some((t) => t.function.name === c.name));
-  const say = typeof msg.content === 'string' ? msg.content.replace(/[*_#`]/g, '').trim() : '';
-  return sendJson(res, 200, { say, calls, model: data.model || '' });
+  // 429 = the free limit for today (the app stops asking until tomorrow); 503 = not now (asks again next time)
+  return limited ? sendJson(res, 429, { error: 'limit' }) : sendJson(res, 503, { error: lastError });
 };

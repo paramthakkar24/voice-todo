@@ -9,9 +9,12 @@ function list(v, fallback) {
 }
 
 /** Free by default. Change in Vercel settings without touching the code. */
-const CHAT_MODELS = list(process.env.OPENROUTER_MODELS, 'openrouter/free');
-const TTS_MODELS = list(process.env.OPENROUTER_TTS_MODELS, 'deepgram/flux-tts:free,fish-audio/s2.1-pro-free:free');
-const TTS_VOICE = process.env.OPENROUTER_TTS_VOICE || 'flux-hannah-en';
+// Free models that call the todo functions correctly (tested), best first; openrouter/free picks any free one last.
+const CHAT_MODELS = list(process.env.OPENROUTER_MODELS, 'nvidia/nemotron-3.5-super-vl:free,nvidia/nemotron-3-ultra-550b-a55b:free,openrouter/free');
+// free voices on OpenRouter, best first
+const TTS_MODELS = list(process.env.OPENROUTER_TTS_MODELS, 'fish-audio/s3-pro:free,fish-audio/s2.1-pro-free:free');
+// one fixed voice from Fish Audio's library: "Indian Lady Voice" (fish.audio/m/b1a1d760d9604bdb957a56eec3460f1b)
+const TTS_VOICE = process.env.OPENROUTER_TTS_VOICE || 'b1a1d760d9604bdb957a56eec3460f1b';
 
 function key() { return process.env.OPENROUTER_API_KEY || ''; }
 

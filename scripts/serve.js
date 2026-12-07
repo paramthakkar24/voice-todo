@@ -7,6 +7,13 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
+// local only: the OpenRouter key from .env.local (git ignores it, so it is never pushed)
+try {
+  fs.readFileSync(path.join(ROOT, '.env.local'), 'utf8').split(/\r?\n/).forEach((line) => {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+    if (m && m[2] && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+  });
+} catch (e) { /* no .env.local: the AI is off locally */ }
 const PORT = Number(process.env.PORT) || 5173;
 const HOST = process.env.HOST || 'localhost';
 const TYPES = {
