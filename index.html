@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="styles.css?v=42">
+  <link rel="stylesheet" href="styles.css?v=76">
 </head>
 <body>
   <header class="topbar">
@@ -96,6 +96,8 @@
         <button type="button" class="tab" role="tab" id="tab-done" data-tab="done" aria-selected="false" aria-controls="done-col"><span data-i18n="completed">Completed</span> <span id="done-count" class="count">0</span></button>
       </div>
       <ul id="simple-list" class="simple-list" aria-label="Tasks"></ul>
+      <button type="button" id="show-missed" class="show-done show-missed" hidden>Show late &amp; missed</button>
+      <ul id="missed-simple" class="simple-list done-list missed-list" aria-label="Late and missed" hidden></ul>
       <button type="button" id="show-done" class="show-done" hidden>Show completed</button>
       <ul id="done-simple" class="simple-list done-list" aria-label="Completed" hidden></ul>
       <p id="simple-empty" class="simple-empty" hidden>Nothing here yet. Type a task above, or press <kbd>Space</kbd> and say it.</p>
@@ -267,6 +269,12 @@
       </header>
 
       <div class="dlg-body">
+        <!-- a done task stays done on the list; it is un-done only here -->
+        <div class="done-bar" id="done-bar" hidden><span class="done-bar-text" id="done-bar-text">✓ Done</span>
+          <span class="done-bar-acts" id="done-bar-acts"><button type="button" class="btn ghost" id="undone-btn">Mark as not done</button></span></div>
+        <!-- a goal with an end: missed days can be added back to its end -->
+        <div class="makeup-bar" id="makeup-bar" hidden><span class="mc mc-missed" aria-hidden="true"></span><span class="makeup-text" id="makeup-text"></span>
+          <button type="button" class="btn ghost" id="makeup-btn">+ Add days to the end</button></div>
         <!-- the essentials -->
         <label class="fld">
           <span class="fld-label">Task</span>
@@ -408,15 +416,15 @@
     </form>
   </dialog>
 
-  <script src="js/clock.js?v=42"></script>
-  <script src="js/indic.js?v=42"></script>
-  <script src="js/nlu.js?v=42"></script>
-  <script src="js/matcher.js?v=42"></script>
-  <script src="js/i18n.js?v=42"></script>
-  <script src="js/store.js?v=42"></script>
-  <script src="js/assistant.js?v=42"></script>
-  <script src="js/pickers.js?v=42"></script>
-  <script src="js/app.js?v=42"></script>
+  <script src="js/clock.js?v=76"></script>
+  <script src="js/indic.js?v=76"></script>
+  <script src="js/nlu.js?v=76"></script>
+  <script src="js/matcher.js?v=76"></script>
+  <script src="js/i18n.js?v=76"></script>
+  <script src="js/store.js?v=76"></script>
+  <script src="js/assistant.js?v=76"></script>
+  <script src="js/pickers.js?v=76"></script>
+  <script src="js/app.js?v=76"></script>
 
 </body>
 </html>

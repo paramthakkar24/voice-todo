@@ -147,7 +147,7 @@ test('INTERRUPTED: another command during a question runs first, then the questi
 });
 
 test('INTERRUPTED while setting up: "what do I have tomorrow?" is answered, then the breaks question comes back', () => {
-  const { say } = setup(null, { askSchedule: true });
+  const { say } = setup(null, { askSchedule: true, askWhen: true });
   say('add call mom tomorrow at 6 pm'); say('no');
   say('add task job every day 10 am to 7 pm');
   let r = say('no');
@@ -308,7 +308,7 @@ const ASK = 'When should I set it for? Today, tomorrow, every day, or every Sund
 const MORE = " Anything else you'd like to add?";
 
 test('SETUP: a new task is a draft until you are done; one friendly question for the time', () => {
-  const { say, store } = setup(null, { askSchedule: true });
+  const { say, store } = setup(null, { askSchedule: true, askWhen: true });
   const titles = () => store.all().map((t) => t.title);
 
   let r = say('add new task');
@@ -359,7 +359,7 @@ test('SETUP: a new task is a draft until you are done; one friendly question for
 });
 
 test('SETUP: repeating tasks — any days, monthly dates, 2nd & 4th Saturday; done moves to the next one', () => {
-  const { say, store } = setup(null, { askSchedule: true });
+  const { say, store } = setup(null, { askSchedule: true, askWhen: true });
   const get = (title) => store.all().find((t) => t.title === title);
   // "no" to each question (a repeating task with no time is asked "What time?") until it is added
   const add = (text) => { const first = say(text); let last = say('no'), n = 0; while (last.awaiting && ++n < 5) last = say('no'); return [first.say, last.say]; };
@@ -404,7 +404,7 @@ test('SETUP: repeating tasks — any days, monthly dates, 2nd & 4th Saturday; do
 });
 
 test('SETUP: one detail at a time — time range, repeat, how long, note; breaks offered at the end for work/long tasks', () => {
-  const { say, store } = setup(null, { askSchedule: true });
+  const { say, store } = setup(null, { askSchedule: true, askWhen: true });
   const get = (title) => store.all().find((t) => t.title === title);
 
   let r = say('add new task job');
@@ -495,7 +495,7 @@ test('MEMORY & HOLIDAYS: "this task" survives a refresh; holidays skip a day for
 });
 
 test('CORRECTIONS, PAST DATES, CLASHES: fix what you said; nothing in the past; no double-booking; breaks inside a task', () => {
-  const { say, store } = setup(null, { askSchedule: true });
+  const { say, store } = setup(null, { askSchedule: true, askWhen: true });
   const get = (title) => store.all().find((t) => t.title === title);
 
   // corrections (now is 10:30 AM)
@@ -581,7 +581,7 @@ test('SCHEDULE QUESTIONS: what is today / tomorrow / at 5 pm / am I free — rep
 });
 
 test('SAID LIKE A PERSON: task name and time with no "add" — English, Hinglish, Hindi, Gujarati', () => {
-  const { say, store } = setup(null, { askSchedule: true });
+  const { say, store } = setup(null, { askSchedule: true, askWhen: true });
   const titles = () => store.all().map((t) => t.title);
   let r = say('gym at 7 am');                       // no day said: it asks which day
   assert.equal(r.say, '"Gym" at 7 AM: tomorrow, another day, or every day?');
@@ -618,7 +618,7 @@ test('SAID LIKE A PERSON: task name and time with no "add" — English, Hinglish
 });
 
 test('REGULAR DAYS OFF: "Sunday aur dusre aur chauthe Saturday ko chhutti" keeps "every day" and skips those days', () => {
-  const { say, store } = setup(null, { askSchedule: true });
+  const { say, store } = setup(null, { askSchedule: true, askWhen: true });
   const get = (title) => store.all().find((t) => t.title === title);
   say('add task work');
   say('10 am to 7 pm every day');
@@ -643,7 +643,7 @@ test('REGULAR DAYS OFF: "Sunday aur dusre aur chauthe Saturday ko chhutti" keeps
 });
 
 test('SAME TASK: "time 10 to 7", "work time …", "add time …" change the task being set up; unclear words never make a new task', () => {
-  const { say, store } = setup(null, { askSchedule: true });
+  const { say, store } = setup(null, { askSchedule: true, askWhen: true });
   let r = say('add task work');
   r = say('everyday');
   assert.equal(r.say, 'Got it, every day. What time is "Work"? For example, 10 AM to 7 PM, or say any time.');
@@ -659,7 +659,7 @@ test('SAME TASK: "time 10 to 7", "work time …", "add time …" change the task
 });
 
 test('DEADLINES and GOALS: "before Monday", "learn guitar in 2 months"', () => {
-  const { say, store } = setup(null, { askSchedule: true });
+  const { say, store } = setup(null, { askSchedule: true, askWhen: true });
   let r = say('pay bill before monday');
   assert.equal(r.say, "Adding task \"Pay bill\", before Monday. Anything else you'd like to add?");
   say('no');
@@ -694,7 +694,7 @@ test('NAMES OF EXISTING TASKS are about those tasks; "delete task" offers the la
 test('TIME CHECK: asks "did you do it?" when time is up; missed days counted on one card; extra days; "did I …?"', () => {
   let now = new Date(2026, 11, 3, 9, 0);
   const store = createStore(memoryStorage());
-  const bot = createAssistant({ store, now: () => now, askSchedule: false });
+  const bot = createAssistant({ store, now: () => now, askSchedule: false, checkIn: true });
   const say = (t) => bot.handle(t).say;
   say('pay bill before monday');
   say('add gym every day at 6 pm');
@@ -710,8 +710,9 @@ test('TIME CHECK: asks "did you do it?" when time is up; missed days counted on 
   assert.deepEqual(gym.missedDates, ['2026-12-4', '2026-12-5', '2026-12-6', '2026-12-7']);
   now = new Date(2026, 11, 8, 0, 5);
   assert.match(bot.checkDue().say, /"Pay bill" \(due yesterday\)/);
-  assert.match(say('no'), /marked "Pay bill" as missed\. Want a few extra days/);
-  assert.equal(say('3 days'), 'Done! "Pay bill" has 3 extra days. It is now due Friday.');
+  assert.equal(say('no'), 'Noted, I marked "Pay bill" as missed.');            // no "Want a few extra days?" by voice
+  const pay = store.all().find((t) => t.title === 'Pay bill');                     // more time from the list / Edit instead
+  assert.equal(bot.manual({ type: 'extend', id: pay.id, days: 3 }).say, 'Done! "Pay bill" has 3 extra days. It is now due Friday.');
   assert.equal(store.all().find((t) => t.title === 'Pay bill').missed, false);
   assert.equal(say('show missed tasks'), 'You missed 1: "Gym", missed 4 days.');
   assert.equal(say('i missed gym'), 'Noted, "Gym" is marked as missed, that\'s 5 days in a row. The next one is tomorrow at 6 PM.');
@@ -720,7 +721,7 @@ test('TIME CHECK: asks "did you do it?" when time is up; missed days counted on 
 test('HOLIDAY REMINDERS: next holiday, "tomorrow is a holiday" in the evening, "no work today" in the morning', () => {
   let now = new Date(2026, 11, 3, 9, 0);
   const store = createStore(memoryStorage());
-  const bot = createAssistant({ store, now: () => now, askSchedule: false });
+  const bot = createAssistant({ store, now: () => now, askSchedule: false, checkIn: true });
   const say = (t) => bot.handle(t).say;
   say('add work every day 10 am to 7 pm');
   say('every sunday and second and fourth saturday are holidays');
@@ -739,14 +740,14 @@ test('HOLIDAY REMINDERS: next holiday, "tomorrow is a holiday" in the evening, "
 });
 
 test('BREAKS: "not for now" skips; "yes" asks when, suggesting the middle of work; no days-off question if holidays are set', () => {
-  const { say, store } = setup(null, { askSchedule: true });
+  const { say, store } = setup(null, { askSchedule: true, askWhen: true });
   say('add task work'); say('every day'); say('10 to 7');
   say('every sunday and second and fourth saturday are holidays');
   let r = say('no');
   assert.match(r.say, /Would you like me to add a lunch or tea break\?/);
   r = say('not for now');
   assert.equal(r.say, 'Done! "Work" is on your list, every day from 10 AM to 7 PM. Sure, no breaks for now. You can add one any time, like "add lunch break to work at 1".');
-  const two = setup(null, { askSchedule: true });   // a fresh list (Office would overlap Work)
+  const two = setup(null, { askSchedule: true, askWhen: true });   // a fresh list (Office would overlap Work)
   two.say('add task office every day 9 to 6'); two.say('no');
   r = two.say('yes');
   assert.equal(r.say, 'Sure! When should the lunch break be? The middle of "Office" is 1:30 PM to 2 PM. Say ok, or another time like 1 to 1:30.');
@@ -840,7 +841,7 @@ test('ASK THE ASSISTANT: plan my day, best time, free time, clashes, progress, t
 test('LEARNING: "that means …", "when I say X, Y", remembered after refresh, "forget …", what it did not understand', () => {
   const storage = memoryStorage(), memory = memoryStorage();
   const store = createStore(storage);
-  let bot = createAssistant({ store, now: () => NOW, askSchedule: true, lang: 'en', memory });
+  let bot = createAssistant({ store, now: () => NOW, askSchedule: true, askWhen: true, lang: 'en', memory });
   const say = (t) => bot.handle(t).say;
   say('add buy milk tomorrow'); say('no');
   assert.match(say('whats cooking on my plate'), /^Sorry, I didn't get that/);
@@ -850,7 +851,7 @@ test('LEARNING: "that means …", "when I say X, Y", remembered after refresh, "
   say('that means show my tasks');                  // … taken back and learned
   assert.deepEqual(store.all().map((t) => t.title), ['Buy milk']);
   assert.match(say('when I say good night, plan tomorrow'), /^Got it! From now on, "good night" means "plan tomorrow"\./);
-  bot = createAssistant({ store, now: () => NOW, askSchedule: true, lang: 'en', memory });   // after a refresh
+  bot = createAssistant({ store, now: () => NOW, askSchedule: true, askWhen: true, lang: 'en', memory });   // after a refresh
   assert.match(say('good night'), /^Tomorrow you have "Buy milk"/);
   assert.equal(say('forget good night'), 'Done, I forgot what "good night" means.');
   assert.match(say('what have you learned'), /"whats cooking on my plate" means "show my tasks"/);
@@ -859,7 +860,7 @@ test('LEARNING: "that means …", "when I say X, Y", remembered after refresh, "
 });
 
 test('TALKING, NOT TASKS: say that again, that is wrong, who are you, voice, jokes, time; never a new task', () => {
-  const { say: sayR, store } = setup(null, { askSchedule: true });
+  const { say: sayR, store } = setup(null, { askSchedule: true, askWhen: true });
   const say = (t) => sayR(t).say;
   say('add buy milk tomorrow'); say('no');
   assert.equal(say("i didn't get it"), 'Done! "Buy milk" is on your list for tomorrow.');   // repeats the last reply
@@ -876,7 +877,7 @@ test('TALKING, NOT TASKS: say that again, that is wrong, who are you, voice, jok
 });
 
 test('WAIT, OOPS, NOT YOU: a pause keeps the question; "oops" offers undo; talk to others is ignored and taken back', () => {
-  const { say: sayR, store } = setup(null, { askSchedule: true });
+  const { say: sayR, store } = setup(null, { askSchedule: true, askWhen: true });
   const say = (t) => sayR(t).say;
   say('add buy milk tomorrow'); say('no');
   say('delete it');                                  // "it": asks
@@ -896,7 +897,7 @@ test('REMINDERS and TIMELINE: good morning, 10 minutes before, at the time, then
   let now = new Date(2026, 11, 4, 6, 0);
   const memory = memoryStorage();
   const store = createStore(memoryStorage());
-  const bot = createAssistant({ store, now: () => now, askSchedule: false, lang: 'en', memory });
+  const bot = createAssistant({ store, now: () => now, askSchedule: false, checkIn: true, lang: 'en', memory });
   ['add gym every day at 7 am', 'add standup today at 10 am', 'add call mom today at 6 pm', 'add buy groceries today'].forEach((s) => bot.handle(s));
   const order = () => store.ordered(now).filter((t) => !t.completed).map((t) => t.title);
   const tick = () => { const r = bot.checkDue(); return r ? r.say : null; };
@@ -926,7 +927,7 @@ test('REMINDERS and TIMELINE: good morning, 10 minutes before, at the time, then
 });
 
 test('MORNING OR EVENING: "gym at 7" asks only when both are still ahead; hints and the clock decide otherwise', () => {
-  const at = (h) => { const store = createStore(memoryStorage()); const bot = createAssistant({ store, now: () => new Date(2026, 11, 4, h, 0), askSchedule: true, lang: 'en' }); return (t) => bot.handle(t).say; };
+  const at = (h) => { const store = createStore(memoryStorage()); const bot = createAssistant({ store, now: () => new Date(2026, 11, 4, h, 0), askSchedule: true, askWhen: true, lang: 'en' }); return (t) => bot.handle(t).say; };
   let say = at(5);
   assert.equal(say('gym at 7'), '"Gym" at 7: in the morning or the evening?');
   assert.equal(say('evening'), '"Gym" at 7 PM: today, tomorrow, or every day?');   // then which day
@@ -946,7 +947,7 @@ test('MORNING OR EVENING: "gym at 7" asks only when both are still ahead; hints 
 
 test('MORNING OR EVENING after the day changes: "7" picked 7 PM, then "tomorrow" asks', () => {
   const store = createStore(memoryStorage());
-  const bot = createAssistant({ store, now: () => new Date(2026, 11, 4, 12, 0), askSchedule: true, lang: 'en' });
+  const bot = createAssistant({ store, now: () => new Date(2026, 11, 4, 12, 0), askSchedule: true, askWhen: true, lang: 'en' });
   const say = (t) => bot.handle(t).say;
   say('add gym');
   assert.equal(say('7'), '"Gym" at 7 PM: today, tomorrow, or every day?');          // the clock guessed 7 PM and today: ask the day
@@ -1001,7 +1002,7 @@ test('BY HAND: add / edit with repeat, own reminder time and alarm; rename; done
 test('BREAK REMINDERS and separate switches: break start / end, holiday, morning summary each on or off', () => {
   let now = new Date(2026, 11, 3, 9, 0);   // Thursday
   const memory = memoryStorage(), store = createStore(memoryStorage());
-  const bot = createAssistant({ store, now: () => now, askSchedule: false, lang: 'en', memory });
+  const bot = createAssistant({ store, now: () => now, askSchedule: false, checkIn: true, lang: 'en', memory });
   bot.handle('add work every weekday 10 am to 7 pm');
   bot.handle('add lunch break to work at 1 to 1:30');
   const tick = () => { const r = bot.checkDue(); return r ? r.say : null; };
@@ -1094,4 +1095,50 @@ test('ROUTINE DATE REPAIR: a routine pushed too far ahead goes back to its real 
   bot.repairRoutines();
   assert.equal(new Date(w().due).toDateString(), 'Sat Dec 05 2026');              // not done today: today
   assert.equal(bot.repairRoutines(), 0);                                          // nothing more to fix
+});
+
+test('NO DATE = TODAY: no "When should I set it for?"; a date or time said is used as it is', () => {
+  const { say, store } = setup(null, { askSchedule: true });
+  const get = (title) => store.all().find((t) => t.title === title);
+  let r = say('add task four');
+  assert.doesNotMatch(r.say, /When should I set it for|today, tomorrow/i);
+  assert.match(r.say, /"Four", today/);
+  say('no');
+  const four = get('Four');
+  assert.ok(four && four.due && !four.dueHasTime, 'saved for today, no time');
+  assert.equal(new Date(four.due).toDateString(), new Date(NOW).toDateString());
+  r = say('add call mom tomorrow at 5 pm');
+  assert.doesNotMatch(r.say, /today, tomorrow, or every day/);
+  say('no');
+  const mom = get('Call mom');
+  const tmr = new Date(NOW); tmr.setDate(tmr.getDate() + 1);
+  assert.equal(new Date(mom.due).toDateString(), tmr.toDateString());
+  assert.equal(new Date(mom.due).getHours(), 17);
+});
+
+test('NO "DID YOU FINISH?": reminders 10 minutes before and at the time only; missed by itself 18 hours after its time (or its end time)', () => {
+  let now = new Date(2026, 11, 3, 8, 45);
+  const store = createStore(memoryStorage());
+  const bot = createAssistant({ store, now: () => now, askSchedule: false, lang: 'en', memory: memoryStorage() });
+  const tick = () => { const r = bot.checkDue(); return r ? r.say : null; };
+  bot.handle('add pay bill today at 9 am');
+  bot.handle('turn off morning summary');
+  now = new Date(2026, 11, 3, 8, 52); assert.match(tick() || '', /Pay bill/);            // before: the reminder
+  assert.equal(tick(), null);                                                         // only once
+  now = new Date(2026, 11, 3, 9, 0); assert.match(tick() || '', /Pay bill/);             // at the time
+  assert.equal(tick(), null);
+  now = new Date(2026, 11, 3, 9, 30); assert.equal(tick(), null);                        // after the time: nothing, no question
+  now = new Date(2026, 11, 3, 18, 0); assert.equal(tick(), null);
+  assert.equal(bot.hasPending(), false);
+  const pay = () => store.all().find((t) => t.title === 'Pay bill');
+  now = new Date(2026, 11, 3, 21, 1); assert.equal(tick(), null);
+  assert.equal(pay().missed, undefined);                                                // one time ("at 9 am"): still open after 12 hours
+  now = new Date(2026, 11, 4, 3, 1); assert.equal(tick(), null);                         // 18 hours after 9 AM: missed, silently
+  assert.equal(pay().missed, true);
+  // a start and end time: 18 hours after the end
+  now = new Date(2026, 11, 4, 8, 0);
+  bot.handle('add class today from 9 am to 11 am');
+  const cls = () => store.all().find((t) => t.title === 'Class');
+  now = new Date(2026, 11, 5, 4, 0); tick(); assert.equal(cls().missed, undefined);       // 17 hours after 11 AM
+  now = new Date(2026, 11, 5, 5, 1); tick(); assert.equal(cls().missed, true);            // 18 hours after
 });

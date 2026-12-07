@@ -2150,3 +2150,164 @@ body:not(.assist-open) .simple-card, body.assist-open .simple-card { max-width: 
   @keyframes row-flash-phone { 0%, 35% { background: var(--accent-soft); } 100% { background: var(--panel-2); } }
 }
 @media (max-width: 640px) { .sgroup-rows .srow, .sgroup-rows .srow:last-child, .sgroup-rows .srow:first-child { border-radius: 18px !important; } }
+
+/* Edit: a done task can be marked not done here (the list keeps it ticked) */
+.done-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 12px; padding: 8px 8px 8px 14px;
+  border-radius: 12px; background: color-mix(in srgb, var(--success, #16a34a) 10%, var(--panel)); border: 1px solid color-mix(in srgb, var(--success, #16a34a) 30%, var(--border)); }
+.done-bar[hidden] { display: none; }
+.done-bar-text { font-weight: 700; color: var(--success, #16a34a); }
+.done-bar .btn { height: 32px; padding: 0 12px; font-size: 13px; }
+.srow .scheck[data-done="1"] { cursor: default; }
+
+.done-bar { flex-wrap: wrap; }
+.done-bar-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.done-bar[data-status="late"] { background: color-mix(in srgb, var(--danger, #dc2626) 8%, var(--panel)); border-color: color-mix(in srgb, var(--danger, #dc2626) 30%, var(--border)); }
+.done-bar[data-status="late"] .done-bar-text, .done-bar[data-status="missed"] .done-bar-text { color: var(--danger, #dc2626); }
+.done-bar[data-status="missed"] { background: color-mix(in srgb, var(--danger, #dc2626) 8%, var(--panel)); border-color: color-mix(in srgb, var(--danger, #dc2626) 30%, var(--border)); }
+
+.done-bar[data-status="open"] { background: var(--panel-2); border-color: var(--border); }
+.done-bar[data-status="open"] .done-bar-text { color: var(--muted); font-weight: 600; }
+/* Phone: the Edit / Add form fits the screen (above the keyboard too); Save and Cancel always visible, the middle scrolls */
+@media (max-width: 640px) {
+  .edit-dialog[open] { margin: 8px auto auto !important; width: calc(100vw - 16px) !important; max-width: none !important; max-height: calc(100dvh - 16px) !important; }
+  .edit-dialog form { max-height: calc(100dvh - 16px) !important; }
+  .edit-dialog .dlg-body { flex: 1 1 auto; min-height: 0; padding: 4px 16px 12px !important; }
+  .edit-dialog .dlg-head { padding: 14px 16px 8px !important; }
+  .edit-dialog .dlg-foot { flex: none; padding: 10px 16px 12px !important; }
+  .done-bar { padding: 8px 10px; }
+}
+@media (max-width: 640px) {
+  .edit-dialog .dlg-body { scrollbar-gutter: auto !important; overflow-x: hidden; }
+  .edit-dialog .dlg-body > * { min-width: 0; max-width: 100%; box-sizing: border-box; }
+  .edit-dialog .dlg-body input, .edit-dialog .dlg-body select, .edit-dialog .dlg-body textarea, .edit-dialog .dlg-body details { max-width: 100%; box-sizing: border-box; }
+}
+@media (max-width: 640px) {
+  .edit-dialog .time-row { display: grid !important; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) !important; gap: 8px !important; width: 100%; }
+  .edit-dialog .time-row > * { min-width: 0 !important; max-width: 100%; }
+  .edit-dialog .pick-field { min-width: 0 !important; width: 100% !important; overflow: hidden; }
+  .edit-dialog .pick-field * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
+/* a shift (10 AM - 7 PM): logged in = half-filled circle (orange when the login was late) */
+.srow.is-in .scheck { border-color: var(--accent) !important; border-width: 2px !important; background: linear-gradient(90deg, var(--accent) 50%, transparent 50%) !important; }
+.srow.is-in .scheck::after { content: none !important; }
+.srow.is-in.in-late .scheck { border-color: #ea7a17 !important; background: linear-gradient(90deg, #ea7a17 50%, transparent 50%) !important; }
+.smain .swhen.logged-in { color: var(--accent) !important; font-weight: 600; }
+.srow.in-late .smain .swhen.logged-in { color: #ea7a17 !important; }
+/* the same round symbols in Edit */
+.mc { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid; box-sizing: border-box;
+  font-size: 10px; font-weight: 900; line-height: 1; vertical-align: -4px; margin-right: 7px; }
+.mc-done { background: var(--success, #16a34a); border-color: var(--success, #16a34a); color: #fff; }
+.mc-done::after, .mc-donelate::after { content: "✓"; }
+.mc-donelate { background: #ea7a17; border-color: #ea7a17; color: #fff; }
+.mc-late { border-color: var(--danger, #dc2626); color: var(--danger, #dc2626); background: transparent; }
+.mc-late::after { content: "!"; font-size: 11px; }
+.mc-missed { background: var(--danger, #dc2626); border-color: var(--danger, #dc2626); color: #fff; }
+.mc-missed::after { content: "✕"; }
+.mc-in { border-color: var(--accent); background: linear-gradient(90deg, var(--accent) 50%, transparent 50%); }
+.mc-inlate { border-color: #ea7a17; background: linear-gradient(90deg, #ea7a17 50%, transparent 50%); }
+.done-bar .btn { display: inline-flex; align-items: center; }
+.done-bar .btn .mc { width: 16px; height: 16px; margin-right: 6px; }
+.done-bar[data-status="in"] { background: color-mix(in srgb, var(--accent) 7%, var(--panel)); border-color: color-mix(in srgb, var(--accent) 28%, var(--border)); }
+.done-bar[data-status="in"] .done-bar-text { color: var(--heading, var(--text)); font-weight: 600; }
+.srow.done-late .smain .swhen.routine-next { color: #ea7a17 !important; }
+
+/* ============ status circles: green = on time, amber = late, red = missed ============ */
+:root { --late-fill: #f59e0b; --late-text: #b45309; }
+.srow.done-late .scheck { background: var(--late-fill) !important; border-color: var(--late-fill) !important; }
+.mc-donelate { background: var(--late-fill) !important; border-color: var(--late-fill) !important; }
+.srow.done-late .smain .swhen.routine-next { color: var(--late-text) !important; }
+.sstatus.st-late { background: #fef3c7 !important; color: var(--late-text) !important; }
+.sstatus.st-done { background: color-mix(in srgb, var(--success, #16a34a) 14%, transparent); color: var(--success, #16a34a); }
+/* logged in: half-filled circle with a tick (green on time, amber late) */
+.srow.is-in .scheck { border-color: var(--success, #16a34a) !important; border-width: 2px !important;
+  background: linear-gradient(90deg, var(--success, #16a34a) 50%, transparent 50%) !important; }
+.srow.is-in.in-late .scheck { border-color: var(--late-fill) !important; background: linear-gradient(90deg, var(--late-fill) 50%, transparent 50%) !important; }
+.srow.is-in .scheck::after { content: "✓" !important; display: grid !important; place-items: center; width: 100% !important; height: 100% !important;
+  border: 0 !important; transform: none !important; font-size: 12px !important; font-weight: 900; color: #fff;
+  text-shadow: 0 0 2px var(--success, #16a34a), 0 0 2px var(--success, #16a34a), 0 0 1px #14532d; }
+.srow.is-in.in-late .scheck::after { text-shadow: 0 0 2px var(--late-fill), 0 0 2px var(--late-fill), 0 0 1px #78350f; }
+.smain .swhen.logged-in { color: var(--success, #16a34a) !important; }
+.srow.in-late .smain .swhen.logged-in { color: var(--late-text) !important; }
+.mc-in { border-color: var(--success, #16a34a) !important; background: linear-gradient(90deg, var(--success, #16a34a) 50%, transparent 50%) !important; }
+.mc-inlate { border-color: var(--late-fill) !important; background: linear-gradient(90deg, var(--late-fill) 50%, transparent 50%) !important; }
+.mc-in::after, .mc-inlate::after { content: "✓"; color: #fff; font-size: 10px; text-shadow: 0 0 2px rgba(0, 0, 0, .45); }
+/* hover over a circle: what it means */
+.srow .sline { position: relative; }
+.srow .stip { position: absolute; left: 6px; bottom: calc(100% - 6px); z-index: 20; pointer-events: none; white-space: nowrap;
+  padding: 5px 9px; border-radius: 8px; background: #1f2335; color: #fff; font-size: 12px; font-weight: 600;
+  box-shadow: 0 6px 18px rgba(15, 18, 40, .25); opacity: 0; transform: translateY(4px); transition: opacity .12s, transform .12s; }
+.srow .scheck:hover + .stip, .srow .scheck:focus-visible + .stip { opacity: 1; transform: none; }
+@media (hover: none) { .srow .stip { display: none; } }
+
+/* a goal with an end: "+3 days to the end" (missed days added back) */
+.smakeup { border: 1px dashed var(--accent); background: transparent; color: var(--accent); border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 700; cursor: pointer; }
+.smakeup:hover { background: var(--accent-soft); }
+.makeup-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; padding: 8px 8px 8px 12px; border-radius: 12px;
+  background: color-mix(in srgb, var(--danger, #dc2626) 6%, var(--panel)); border: 1px solid color-mix(in srgb, var(--danger, #dc2626) 22%, var(--border)); }
+.makeup-bar[hidden] { display: none; }
+.makeup-bar .mc { margin-right: 0; }
+.makeup-text { flex: 1; min-width: 150px; font-weight: 600; color: var(--heading, var(--text)); }
+.makeup-bar .btn { height: 32px; padding: 0 12px; font-size: 13px; }
+
+/* yellow = late or short time */
+:root { --late-fill: #eab308; --late-text: #a16207; }
+.show-missed { color: var(--danger, #dc2626) !important; }
+
+.smissed-hist { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+.smissed-hist b { color: var(--danger, #dc2626); font-weight: 700; }
+
+/* "3 missed days ＋" on a goal: click to add them back */
+.stag.smakeup { border: 1px dashed color-mix(in srgb, var(--danger, #dc2626) 55%, transparent) !important; cursor: pointer; font: inherit; font-size: 11.5px; font-weight: 700; }
+.stag.smakeup:hover { background: color-mix(in srgb, var(--danger, #dc2626) 16%, transparent) !important; }
+.makeup-menu { max-width: 290px; padding: 12px !important; }
+.makeup-menu .sm-head { white-space: normal; }
+.mu-acts { display: flex; gap: 8px; margin-top: 10px; }
+.mu-acts .btn { height: 32px; padding: 0 12px; font-size: 13px; }
+.makeup-menu .sm-sub { text-transform: none !important; letter-spacing: 0 !important; font-size: 12.5px !important; font-weight: 500 !important; }
+.makeup-menu .sm-head { color: var(--heading, var(--text)) !important; font-size: 13.5px !important; font-weight: 700 !important; }
+
+/* ================= polish ================= */
+/* logged in: half circle with a sharp tick (green on time, yellow late) */
+.srow.is-in .scheck { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 12.5l4 4 8-9' fill='none' stroke='%23fff' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M6 12.5l4 4 8-9' fill='none' stroke='%2316a34a' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 15px no-repeat, linear-gradient(90deg, var(--success, #16a34a) 50%, transparent 50%) !important; }
+.srow.is-in.in-late .scheck { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 12.5l4 4 8-9' fill='none' stroke='%23fff' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M6 12.5l4 4 8-9' fill='none' stroke='%23ca8a04' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 15px no-repeat, linear-gradient(90deg, var(--late-fill) 50%, transparent 50%) !important; }
+.srow.is-in .scheck::after { content: none !important; }
+.mc-in { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 12.5l4 4 8-9' fill='none' stroke='%23fff' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M6 12.5l4 4 8-9' fill='none' stroke='%2316a34a' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat, linear-gradient(90deg, var(--success, #16a34a) 50%, transparent 50%) !important; }
+.mc-inlate { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 12.5l4 4 8-9' fill='none' stroke='%23fff' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M6 12.5l4 4 8-9' fill='none' stroke='%23ca8a04' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat, linear-gradient(90deg, var(--late-fill) 50%, transparent 50%) !important; }
+.mc-in::after, .mc-inlate::after { content: none !important; }
+/* one popup at a time: no hover label over an open menu */
+body:has(.status-menu) .srow .stip { opacity: 0 !important; }
+/* Edit bars: symbol and words on one line */
+.done-bar-text { display: inline-flex; align-items: center; gap: 8px; line-height: 1.35; }
+.done-bar-text .mc, .makeup-bar .mc { margin: 0 !important; vertical-align: middle; flex: none; }
+.done-bar .btn .mc { margin: 0 6px 0 0 !important; }
+.makeup-bar { align-items: center; }
+/* missed by month */
+.smissed-hist { margin: 10px 0 0 !important; }
+/* the count next to a section heading */
+.sgroup .ssec .ssec-n { display: inline-grid !important; place-items: center; min-width: 22px; height: 22px; padding: 0 7px; margin-left: 2px; border-radius: 999px;
+  background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); font-size: 12px; font-weight: 700; line-height: 1; align-self: center; }
+.sgroup .ssec { align-items: center !important; }
+/* dark: yellow readable */
+:root[data-theme="dark"] { --late-text: #facc15; }
+:root[data-theme="dark"] .sstatus.st-late { background: rgba(234, 179, 8, .16) !important; color: #fde047 !important; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --late-text: #facc15; }
+  :root:not([data-theme="light"]) .sstatus.st-late { background: rgba(234, 179, 8, .16) !important; color: #fde047 !important; }
+}
+/* phone: compact buttons in the Edit bars */
+@media (max-width: 640px) {
+  .done-bar .btn, .makeup-bar .btn { height: 32px !important; padding: 0 10px !important; font-size: 13px !important; }
+  .done-bar-acts { gap: 6px; }
+  .done-bar-text { font-size: 14px; }
+  .sgroup .ssec .ssec-n { min-width: 20px; height: 20px; font-size: 11.5px !important; font-weight: 700 !important; }
+}
+.sgroup .ssec { justify-content: flex-start !important; gap: 10px !important; }
+.sgroup .ssec .ssec-n { margin-left: 0 !important; order: 2; }
+
+.sgroup .ssec .ssec-n { padding: 0 9px !important; white-space: nowrap; }
+.sgroup .ssec .ssec-n.all-done { color: var(--success, #16a34a) !important; border-color: color-mix(in srgb, var(--success, #16a34a) 35%, var(--border)) !important; }
+#simple-sum { display: none !important; }
+
+.done-bar[data-status="choose"] { background: var(--panel-2); border-color: var(--border); }
+.done-bar[data-status="choose"] .done-bar-text { color: var(--heading, var(--text)); font-weight: 600; }

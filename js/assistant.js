@@ -129,6 +129,10 @@
     var repliesFollowSpeech = opts.replies === 'spoken';
     // after adding a task without a time, ask when to schedule it (on by default)
     var askForSchedule = opts.askSchedule !== false;
+    // "When should I set it for?" / "today or tomorrow?": off by default (no date = today); kept as an option
+    var askWhen = opts.askWhen === true;
+    // "did you finish it?" after the time: off by default (reminders come before and at the time only; 18 hours later it is missed)
+    var askCheckIn = opts.checkIn === true;
     function rl() {
       if (!repliesFollowSpeech) return 'en';
       return state.replyLang || (state.lang === 'mix' ? 'en' : state.lang);
@@ -280,6 +284,8 @@
       if (past && askForSchedule) { state.lastTaskId = task.id; return askPastFix(task, d, { when: true }); }
       if (rep.repeat || rep.days) task = applyRepeat(task, rep);
       if (draft.schedule) task = applySchedule(task, draft.schedule);
+      // no date said: today (no "today, tomorrow or every day?" question); a date said is used as it is
+      if (askForSchedule && !askWhen && !task.due && !task.repeat) task = store.update(task.id, { due: nlu.startOfDay(now()).toISOString(), dueHasTime: false }, now());
       state.lastTaskId = task.id;
       resetView();
       if (!task.draft) return reply(addedText(task), { kind: 'success', changedId: task.id });
@@ -436,11 +442,11 @@
     // Repeat and end date are taken from what the user says ("every day", "for 30 days"), never asked.
     function nextQuestion(task, asked) {
       if (!askForSchedule || asked.stop) return null;
-      if (!task.due && !asked.when) return 'when';
+      // by default no "When?" and no "today or tomorrow?": no date = today, "gym at 7" = its next 7
+      if (askWhen && !task.due && !asked.when) return 'when';
       // "every day" / "every Sunday" with no time: ask once what time ("10 AM to 7 PM", or "any time")
       if (task.repeat && !task.dueHasTime && !asked.time) return 'time';
-      // "7" / "gym at 7" with no day: the day was guessed, so ask ("today, tomorrow, or every day?")
-      if (task.dayGuess && !task.repeat && task.dueHasTime && !asked.day) return 'day';
+      if (askWhen && task.dayGuess && !task.repeat && task.dueHasTime && !asked.day) return 'day';
       return null;
     }
 
@@ -1578,6 +1584,37 @@
       return task;
     }
 
+    /** A goal with an end ("gym every day for 90 days"): missed days not yet added back to its end. */
+    function makeUpDays(task) {
+      var done = task.madeUpDates || [];
+      return (task.missedDates || []).filter(function (k) { return done.indexOf(k) < 0; });
+    }
+    /** Adds the missed days to the end, so the goal still gets all its days (working days stay working days). */
+    function doMakeUp(task) {
+      state.lastTaskId = task.id;
+      var todo = makeUpDays(task);
+      if (!task.repeat || !task.repeatUntil || task.repeat === 'dates' || !todo.length) return reply('No missed days to add to "' + task.title + '".', { highlightIds: [task.id] });
+      var t0 = task.due ? new Date(task.due) : new Date(task.repeatUntil);
+      var from = new Date(task.repeatUntil); from.setHours(t0.getHours(), t0.getMinutes(), 0, 0);
+      var first = null, added = 0;
+      for (var i = 0; i < todo.length; i++) {
+        var n = nextDate(task, from.toISOString(), from);
+        if (!n) break;
+        if (!first) first = n;
+        from = n; added++;
+      }
+      if (!added) return reply('No more days fit after the end of "' + task.title + '".', { highlightIds: [task.id] });
+      var patch = { repeatUntil: dayIso(nlu.startOfDay(from)), madeUpDates: (task.madeUpDates || []).concat(todo.slice(0, added)) };
+      if (task.completed) {                                  // the goal had finished: it comes back for the added days
+        patch.completed = false; patch.due = first.toISOString();
+        if (task.dueEnd) patch.dueEnd = shiftEnd(task, patch.due);
+      }
+      task = store.update(task.id, patch, now());
+      resetView();
+      return reply('Added ' + added + (added === 1 ? ' missed day' : ' missed days') + ' to the end of "' + task.title + '": it now ends on ' + untilText(task) + '.',
+        { kind: 'success', changedId: task.id });
+    }
+
     /** Days missed since it was last done ("3 days in a row"). */
     function missedRun(task) {
       var since = task.lastDoneAt ? nlu.startOfDay(new Date(task.lastDoneAt)) : null;
@@ -1595,6 +1632,7 @@
       var note = reminderNotice() || holidayNotice();
       if (note) { note.view = getView(); note.lang = state.lang; note.replyLang = rl(); note.awaiting = null; note.reminder = true; remember(); return note; }
       var list = store.ordered(now()).filter(function (t) { return !t.completed && !t.missed && t.due; });
+      if (!askCheckIn) { autoMiss(list); return null; }
       for (var i = 0; i < list.length; i++) {
         var task = list[i];
         if (task.repeat) task = catchUp(task);
@@ -1611,6 +1649,22 @@
         return r;
       }
       return null;
+    }
+
+    /** No question: a one-day task not done 18 hours after its time (or end time, or the end of its day) is marked missed. */
+    function autoMiss(list) {
+      var n = now();
+      list.forEach(function (t) {
+        if (t.repeat) { catchUp(t); return; }                         // a routine: its past days count as missed
+        if (t.parentId || t.loginAt) return;                            // a break, or a shift with a login
+        var d = new Date(t.due), end;
+        // 18 hours after its time ("gym at 7"), after its end time ("10 to 7"), or after the end of its day (a date only)
+        var wait = 18 * 3600e3;
+        if (t.dueHasTime && !t.dueEnd) end = d;
+        else if (t.dueHasTime) end = new Date(d.getTime() + (((new Date(t.dueEnd).getHours() * 60 + new Date(t.dueEnd).getMinutes()) - (d.getHours() * 60 + d.getMinutes()) + 1440) % 1440) * 60e3);
+        else end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+        if (n - end >= wait) store.update(t.id, { missed: true, missedAt: n.toISOString() }, n);
+      });
     }
 
     var LATER = /^(?:later|not yet|wait|abhi nahi|baad mein|baad me|thodi der|pachi|hamna nahi|remind me later|still doing|doing it|in progress|working on it)$/i;
@@ -1641,8 +1695,7 @@
       var hi = { highlightIds: [task.id] };
       if (task.completed) return reply(M('statusDone', { title: task.title, at: i18n.formatDue(task.completedAt, true, now(), rl()), late: !!task.completedLate }), hi);
       if (task.missed) {
-        state.pending = { type: 'extend', taskId: task.id };
-        return reply(M('statusMissed', { title: task.title, when: whenShort(task) }) + ' ' + M('askExtra'), { kind: 'confirm', highlightIds: [task.id] });
+        return reply(M('statusMissed', { title: task.title, when: whenShort(task) }), { kind: 'info', highlightIds: [task.id] });
       }
       if (task.repeat) {
         var doneToday = task.lastDoneAt && nlu.startOfDay(new Date(task.lastDoneAt)).getTime() === nlu.startOfDay(now()).getTime();
@@ -1659,6 +1712,7 @@
     function doExtend(task, days) {
       days = Math.max(1, Math.min(60, days || 1));
       var base = nlu.startOfDay(now()), old = task.due ? new Date(task.due) : null;
+      if (old && nlu.startOfDay(old) > base) base = nlu.startOfDay(old);   // missed in advance: from its own day ("+1" on tomorrow's = the day after)
       base.setDate(base.getDate() + days);
       if (old && task.dueHasTime) base.setHours(old.getHours(), old.getMinutes(), 0, 0);
       var patch = { due: base.toISOString(), dueHasTime: !!(old && task.dueHasTime), missed: false, checkedDue: null, deadline: null,
@@ -1697,15 +1751,42 @@
         return reply(M('missedRoutine', { title: task.title, next: next ? i18n.formatDue(next.toISOString(), task.dueHasTime, now(), rl()) : '', run: run }),
           { kind: 'success', changedId: task.id });
       }
-      state.pending = { type: 'extend', taskId: task.id };   // "Want a few extra days?"
-      return reply(M('missedOnce', { title: task.title }) + ' ' + M('askExtra'), { kind: 'confirm', changedId: task.id });
+      // no "Want a few extra days?" here: more time is given from the list or Edit (+1 day, +2 days, +1 week)
+      return reply(M('missedOnce', { title: task.title }), { kind: 'success', changedId: task.id });
+    }
+
+    /** A shift (10 AM - 7 PM): log in from its start (late after 15 min), log out from its end = done. */
+    function shiftClock(d) { return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); }
+    function shiftEnd0(task) {
+      var st = new Date(task.due), e = new Date(task.dueEnd);
+      return new Date(st.getTime() + (((e.getHours() * 60 + e.getMinutes()) - (st.getHours() * 60 + st.getMinutes()) + 1440) % 1440) * 60e3);
+    }
+    function doLogin(task) {
+      state.lastTaskId = task.id;
+      var at = now(), late = !!(task.due && at - new Date(task.due) > 15 * 60e3);
+      store.update(task.id, { loginAt: at.toISOString(), loginLate: late }, at);
+      resetView();
+      return reply('Logged in to "' + task.title + '" at ' + shiftClock(at) + (late ? ' (late)' : '') + '. Log out from ' + shiftClock(shiftEnd0(task)) + '.',
+        { kind: 'success', changedId: task.id });
+    }
+    function doLogout(task) {
+      var lateIn = !!task.loginLate, inAt = task.loginAt ? shiftClock(new Date(task.loginAt)) : '';
+      var early = !!(task.due && task.dueEnd && now() < shiftEnd0(task)), outAt = shiftClock(now());
+      var late = lateIn || early;                       // yellow: a late login, or less time (logged out before the end)
+      var res = doComplete(task, true);
+      var t2 = store.get(task.id);
+      var lateWhy = early ? 'short' : lateIn ? 'late' : '';
+      if (t2) store.update(task.id, task.repeat ? { loginAt: null, loginLate: false, lastDoneLate: late, lastDoneWhy: lateWhy } : { loginAt: null, loginLate: false, lateDone: late, lateWhy: lateWhy }, now());
+      var why = lateIn && early ? 'logged in late at ' + inAt + ', out early at ' + outAt : lateIn ? 'logged in at ' + inAt : 'logged out early at ' + outAt;
+      res.say = 'Logged out. ' + (late ? 'Complete, but ' + (early ? 'short time' : 'late') + ' (' + why + '). ' : '') + res.say;
+      return res;
     }
 
     /** A routine ticked today, ticked again: not done today after all (today's one comes back). */
     function undoToday(task) {
       state.lastTaskId = task.id;
       if (!task.repeat || !task.lastDoneAt || nlu.startOfDay(new Date(task.lastDoneAt)).getTime() !== nlu.startOfDay(now()).getTime()) return reply(M('already', { title: task.title, done: false }));
-      var patch = { lastDoneAt: null };
+      var patch = { lastDoneAt: null, lastDoneLate: false };
       if (onPattern(task, now()) && !isSkipped(task, now()) && task.due && nlu.startOfDay(new Date(task.due)) > nlu.startOfDay(now())) {
         var st = new Date(task.due), d = new Date(now());
         d.setHours(st.getHours(), st.getMinutes(), 0, 0);
@@ -1722,7 +1803,7 @@
       if (!!task.completed === done) return reply(M('already', { title: task.title, done: done }), { highlightIds: [task.id] });
       resetView();
       if (!done) {
-        store.update(task.id, { completed: false }, now());
+        store.update(task.id, { completed: false, lateDone: false, onTime: false }, now());
         return reply(M('reopened', { title: task.title }), { kind: 'success', changedId: task.id });
       }
       var next = completeOne(task);
@@ -2905,8 +2986,17 @@
         }
       } else if (!task) res = reply(M('gone'));
       else if (a.type === 'toggle') res = doComplete(task, !task.completed);
-      else if (a.type === 'done') res = doComplete(task, true);
+      else if (a.type === 'done') {
+        res = doComplete(task, true);
+        if ((a.onTime || a.late) && store.get(task.id)) {
+          store.update(task.id, task.repeat ? { lastDoneLate: !!a.late, lastDoneWhy: a.late ? 'late' : '' }
+            : { onTime: !!a.onTime, lateDone: !!a.late, lateWhy: a.late ? 'late' : '' }, now());
+        }
+      }
       else if (a.type === 'undoToday') res = undoToday(task);
+      else if (a.type === 'login') res = doLogin(task);
+      else if (a.type === 'makeUp') res = doMakeUp(task);
+      else if (a.type === 'logout') res = doLogout(task);
       else if (a.type === 'miss') { res = doMiss(task); if (state.pending && state.pending.type === 'extend') state.pending = null; res.kind = 'success'; res.say = res.say.replace(/\s*(?:Want|Do you want|Should I give)[^?]*\?\s*$/, ''); }
       else if (a.type === 'delete') { res = deleteNow(task); res.undoable = true; }
       else if (a.type === 'edit') res = editTask(task, a.patch || {});
