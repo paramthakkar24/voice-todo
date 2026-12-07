@@ -1356,7 +1356,30 @@
     }
     /** A routine whose next date drifted too far ahead (it was ticked several times) goes back to its real next day:
      *  today (or the next day after today when today's is done), skipping days off and holidays. */
+    /** Logged in and the end time has come: logged out by itself, complete (yellow if the login was late). No tap needed. */
+    function finishShifts() {
+      var done = 0;
+      store.all().forEach(function (task) {
+        if (task.completed || !task.loginAt || !task.due || !task.dueEnd || !task.dueHasTime) return;
+        if (nlu.startOfDay(new Date(task.loginAt)).getTime() !== nlu.startOfDay(new Date(task.due)).getTime()) return;
+        var end = shiftEnd0(task);
+        if (now() < end) return;
+        var late = !!task.loginLate, endIso = end.toISOString();
+        if (task.repeat) {
+          completeOne(task);
+          store.update(task.id, { lastDoneAt: endIso, loginAt: null, loginLate: false, lastDoneLate: late, lastDoneWhy: late ? 'late' : '' }, now());
+        } else {
+          store.update(task.id, { completed: true, missed: false, loginAt: null, loginLate: false, lateDone: late, lateWhy: late ? 'late' : '' }, now());
+          store.update(task.id, { completedAt: endIso }, now());            // done at its end time
+        }
+        done++;
+        (state.endNotes = state.endNotes || []).push({ title: task.title, at: shiftClock(end), late: late, recent: now() - end < 30 * 60e3 });
+      });
+      return done;
+    }
+
     function repairRoutines() {
+      finishShifts();
       var t0 = nlu.startOfDay(now()).getTime(), fixed = 0;
       store.all().forEach(function (task) {
         if (!task.repeat || task.completed || !task.due || task.repeat === 'dates') return;
@@ -1631,6 +1654,15 @@
      */
     function checkDue() {
       if (state.pending) return null;
+      finishShifts();
+      var ends = (state.endNotes || []).filter(function (e) { return e.recent; }); state.endNotes = [];
+      if (ends.length) {                                         // the end time: "It's 7 PM: "Work" is complete."
+        var e0 = ends[0];
+        var endNote = reply("It's " + e0.at + ': "' + e0.title + '" is complete' + (e0.late ? ', marked late (it started late)' : '. Well done!') +
+          (ends.length > 1 ? ' ' + (ends.length - 1) + ' more ended too.' : ''), { kind: 'success' });
+        endNote.view = getView(); endNote.lang = state.lang; endNote.replyLang = rl(); endNote.awaiting = null; endNote.reminder = true;
+        return endNote;
+      }
       var note = reminderNotice() || holidayNotice();
       if (note) { note.view = getView(); note.lang = state.lang; note.replyLang = rl(); note.awaiting = null; note.reminder = true; remember(); return note; }
       var list = store.ordered(now()).filter(function (t) { return !t.completed && !t.missed && t.due; });
@@ -1770,8 +1802,8 @@
       resetView();
       var ends = shiftClock(shiftEnd0(task));
       return reply(late
-        ? 'Logged in to "' + task.title + '" at ' + shiftClock(at) + '. That\'s late: it started at ' + shiftClock(new Date(task.due)) + '. It ends at ' + ends + '.'
-        : 'Logged in to "' + task.title + '" at ' + shiftClock(at) + '. Have a good one! It ends at ' + ends + '.',
+        ? 'Started "' + task.title + '" at ' + shiftClock(at) + ', a bit late (it was set for ' + shiftClock(new Date(task.due)) + '). It ends at ' + ends + ' and completes by itself.'
+        : 'Started "' + task.title + '" at ' + shiftClock(at) + '. It ends at ' + ends + ' and completes by itself.',
         { kind: 'success', changedId: task.id });
     }
     function doLogout(task) {
@@ -1785,10 +1817,10 @@
       var endsAt = task.due && task.dueEnd ? shiftClock(shiftEnd0(task)) : '';
       var next = /Next: .*$/.exec(res.say);                    // an every-day task: when the next one is
       var say;
-      if (early && lateIn) say = 'Logged out of "' + task.title + '" at ' + outAt + ', before ' + endsAt + ', and the login was late (' + inAt + '). Marked complete, with short time.';
-      else if (early) say = 'Logged out of "' + task.title + '" at ' + outAt + ', before ' + endsAt + '. Marked complete, with short time.';
-      else if (lateIn) say = 'Logged out of "' + task.title + '". Marked complete, but late: you logged in at ' + inAt + '.';
-      else say = 'Logged out of "' + task.title + '" at ' + outAt + '. Complete, well done!';
+      if (early && lateIn) say = 'Ended "' + task.title + '" early at ' + outAt + ' (it runs until ' + endsAt + '), after a late start at ' + inAt + '. Marked complete, with short time.';
+      else if (early) say = 'Ended "' + task.title + '" early at ' + outAt + ' (it runs until ' + endsAt + '). Marked complete, with short time.';
+      else if (lateIn) say = 'Ended "' + task.title + '". Marked complete, but late: it started at ' + inAt + '.';
+      else say = 'Ended "' + task.title + '" at ' + outAt + '. Complete, well done!';
       res.say = say + (next ? ' ' + next[0] : '');
       return res;
     }

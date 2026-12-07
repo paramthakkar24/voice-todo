@@ -812,7 +812,7 @@
   // what was tapped, shown as the user's side of the chat ("✋ Logged in", "✋ Marked done")
   function tapLabel(a, tk) {
     var t = a && a.type;
-    var L = { login: 'Logged in', logout: 'Logged out', toggle: tk && tk.completed ? 'Marked not done' : 'Marked done', undoToday: 'Not done today',
+    var L = { login: 'Started', logout: 'Ended early', toggle: tk && tk.completed ? 'Marked not done' : 'Marked done', undoToday: 'Not done today',
       miss: 'Marked missed', extend: 'More time', delete: 'Deleted', edit: 'Edited', add: 'Added a task', makeUp: 'Added missed days',
       addBreak: 'Added a break', removeBreak: 'Removed a break', offRule: 'Days off', holiday: 'Holiday' };
     if (t === 'done') return a.late ? 'Done (late)' : 'Marked done';
@@ -1180,7 +1180,7 @@
     if (st === 'in') {
       var inD = new Date(t.loginAt);
       var outD = new Date(new Date(t.due).getTime() + (((new Date(t.dueEnd).getHours() * 60 + new Date(t.dueEnd).getMinutes()) - (new Date(t.due).getHours() * 60 + new Date(t.due).getMinutes()) + 1440) % 1440) * 60e3);
-      setTxt(t.loginLate ? 'inlate' : 'in', 'Logged in at ' + clockOf(inD) + (t.loginLate ? ' (late)' : '') + ' · log out from ' + clockOf(outD));
+      setTxt(t.loginLate ? 'inlate' : 'in', 'Started at ' + clockOf(inD) + (t.loginLate ? ' (late)' : '') + ' · ends by itself at ' + clockOf(outD));
       return;
     }
     if (!st && t && t.due) {                                        // not due yet or due now: you can still say "I can't do it"
@@ -2027,11 +2027,11 @@
     closeStatusMenu();
     var m = document.createElement('div'); m.className = 'status-menu makeup-menu logout-menu'; m.setAttribute('role', 'dialog');
     var head = document.createElement('p'); head.className = 'sm-head';
-    head.textContent = '"' + task.title + '" ends at ' + clockOf(endD) + '. Log out early?';
+    head.textContent = '"' + task.title + '" runs until ' + clockOf(endD) + '. End it now?';
     m.appendChild(head);
-    var sub = document.createElement('p'); sub.className = 'sm-sub'; sub.textContent = 'Early = complete, but short time (yellow).'; m.appendChild(sub);
+    var sub = document.createElement('p'); sub.className = 'sm-sub'; sub.textContent = 'Ending early counts as complete, with short time (yellow).'; m.appendChild(sub);
     var row = document.createElement('div'); row.className = 'mu-acts';
-    var yes = document.createElement('button'); yes.type = 'button'; yes.className = 'btn primary lo-yes'; yes.textContent = 'Log out early';
+    var yes = document.createElement('button'); yes.type = 'button'; yes.className = 'btn primary lo-yes'; yes.textContent = 'End now';
     yes.addEventListener('click', function () { closeStatusMenu(); runManual({ type: 'logout', id: task.id }); });
     var no = document.createElement('button'); no.type = 'button'; no.className = 'btn ghost lo-no'; no.textContent = 'Not now';
     no.addEventListener('click', function () { closeStatusMenu(); anchor.focus(); });
@@ -2166,9 +2166,9 @@
       statusMenu(cb, task, missedNow && !(task.repeat && absent));   // a routine shift missed: Done (late) or Missed
     });
     if (tooEarly) cb.title = 'Not yet: it can be ticked from ' + (task.dueHasTime ? 'its time' : 'its day');
-    else if (loggedIn) cb.title = 'Logged in at ' + clockOf(loginD) + (now < endD ? ': log out at ' + clockOf(endD) + ' (it asks before an early log out)' : ': tap to log out');
-    else if (isShift && !task.completed && !doneTodayRoutine && !passed) cb.title = 'Tap to log in';
-    if (loggedIn) cb.setAttribute('aria-label', 'Logged in: ' + task.title);
+    else if (loggedIn) cb.title = 'Started at ' + clockOf(loginD) + ': it ends by itself at ' + clockOf(endD) + ' (tap only to end early)';
+    else if (isShift && !task.completed && !doneTodayRoutine && !passed) cb.title = 'Tap to start';
+    if (loggedIn) cb.setAttribute('aria-label', 'Started: ' + task.title);
     cb.addEventListener('change', function () {
       if (tooEarly) { cb.checked = false; return; }
       if (!passed) runManual({ type: 'toggle', id: task.id });
@@ -2183,7 +2183,7 @@
     main.appendChild(name);
     body.appendChild(main);
     var wasShift = !!(dueD && task.dueHasTime && task.dueEnd);
-    var st = absent ? ['Missed', 'st-missed'] : task.completed ? (wasShift ? (doneLate ? [task.lateWhy === 'short' ? 'Complete (short time)' : 'Complete (late)', 'st-late'] : ['Complete', 'st-done']) : doneLate ? ['Done late', 'st-late'] : null) : loggedIn ? (task.loginLate ? ['Logged in late', 'st-late'] : null) : missedNow ? ['Missed', 'st-missed'] : lateNow ? ['Late', 'st-due'] : null;
+    var st = absent ? ['Missed', 'st-missed'] : task.completed ? (wasShift ? (doneLate ? [task.lateWhy === 'short' ? 'Complete (short time)' : 'Complete (late)', 'st-late'] : ['Complete', 'st-done']) : doneLate ? ['Done late', 'st-late'] : null) : loggedIn ? (task.loginLate ? ['Started late', 'st-late'] : null) : missedNow ? ['Missed', 'st-missed'] : lateNow ? ['Late', 'st-due'] : null;
     if (st) { var sw = document.createElement('span'); sw.className = 'sstatus ' + st[1]; sw.textContent = st[0]; body.appendChild(sw); }
     if (task.description) { var note = document.createElement('span'); note.className = 'snote'; note.textContent = task.description; body.appendChild(note); }
     var meta = document.createElement('div'); meta.className = 'smeta';
@@ -2197,7 +2197,7 @@
     when.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>';
     var wt = document.createElement('span'); wt.textContent = w || 'Set date'; when.appendChild(wt);
     if (!w) when.classList.add('none');
-    if (loggedIn) { when.textContent = 'Logged in ' + clockOf(loginD) + ' · log out ' + clockOf(endD); when.classList.add('logged-in'); }
+    if (loggedIn) { when.textContent = 'Started ' + clockOf(loginD) + ' · ends ' + clockOf(endD); when.classList.add('logged-in'); }
     if (doneTodayRoutine) {
       when.textContent = (wasShift ? 'Complete today' : 'Done today') + (task.lastDoneLate ? (task.lastDoneWhy === 'short' ? ' (short time)' : ' (late)') : ''); when.classList.add('routine-next');
       var off = full.querySelector('.badge.goal');
@@ -2248,9 +2248,9 @@
     var why = task.completed ? task.lateWhy : task.lastDoneWhy;
     var tipText = asNext ? 'Next one: tick it on its day'
       : task.completed || doneTodayRoutine ? 'Complete' + (yellow ? (why === 'short' ? ' · short time' : ' · late') : '')
-      : loggedIn ? 'Logged in ' + clockOf(loginD) + (task.loginLate ? ' (late)' : '') + ' · log out from ' + clockOf(endD)
-      : absent ? 'Missed · not logged in' : missedNow ? 'Missed · not completed' : choose ? 'Tap: complete, late or missed' : lateNow ? 'Late · tap to choose' : tooEarly ? 'Not yet'
-      : isShift ? (now - dueD > GRACE ? 'Tap to log in (late)' : 'Tap to log in') : 'Tap when done';
+      : loggedIn ? 'Started ' + clockOf(loginD) + (task.loginLate ? ' (late)' : '') + ' · ends ' + clockOf(endD)
+      : absent ? 'Missed · not started' : missedNow ? 'Missed · not completed' : choose ? 'Tap: complete, late or missed' : lateNow ? 'Late · tap to choose' : tooEarly ? 'Not yet'
+      : isShift ? (now - dueD > GRACE ? 'Tap to start (late)' : 'Tap to start') : 'Tap when done';
     var tip = document.createElement('span'); tip.className = 'stip'; tip.setAttribute('aria-hidden', 'true'); tip.textContent = tipText;
     if (window.matchMedia && window.matchMedia('(hover: hover)').matches) cb.removeAttribute('title');   // one label on hover, not two
     line.appendChild(cb); line.appendChild(tip); line.appendChild(body); line.appendChild(acts);

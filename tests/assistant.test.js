@@ -1142,3 +1142,27 @@ test('NO "DID YOU FINISH?": reminders 10 minutes before and at the time only; mi
   now = new Date(2026, 11, 5, 4, 0); tick(); assert.equal(cls().missed, undefined);       // 17 hours after 11 AM
   now = new Date(2026, 11, 5, 5, 1); tick(); assert.equal(cls().missed, true);            // 18 hours after
 });
+
+test('START / END: tap to start; at the end time it completes by itself and says so (late start = marked late)', () => {
+  let now = new Date(2026, 11, 3, 8, 50);
+  const store = createStore(memoryStorage());
+  const bot = createAssistant({ store, now: () => now, askSchedule: false, lang: 'en', memory: memoryStorage() });
+  bot.handle('turn off morning summary');
+  bot.handle('add study today from 9 am to 11 am');
+  bot.handle('add yoga today from 9 am to 10 am');
+  const get = (t) => store.all().find((x) => x.title === t);
+  now = new Date(2026, 11, 3, 9, 5);
+  assert.match(bot.manual({ type: 'login', id: get('Study').id }).say, /^Started "Study" at 9:05 AM\. It ends at 11 AM and completes by itself\.$/);
+  now = new Date(2026, 11, 3, 9, 40);
+  assert.match(bot.manual({ type: 'login', id: get('Yoga').id }).say, /a bit late \(it was set for 9 AM\)/);
+  now = new Date(2026, 11, 3, 10, 0, 30);
+  assert.equal(bot.checkDue().say, 'It\'s 10 AM: "Yoga" is complete, marked late (it started late)');
+  assert.equal(get('Yoga').completed, true);
+  assert.equal(get('Study').completed, false);                  // still running
+  now = new Date(2026, 11, 3, 11, 0, 30);
+  assert.equal(bot.checkDue().say, 'It\'s 11 AM: "Study" is complete. Well done!');
+  assert.equal(get('Study').completed, true);
+  assert.equal(new Date(get('Study').completedAt).getHours(), 11);
+  now = new Date(2026, 11, 3, 11, 1); assert.equal(bot.checkDue(), null);      // said once, never again
+  now = new Date(2026, 11, 3, 19, 0); assert.equal(bot.checkDue(), null);
+});
