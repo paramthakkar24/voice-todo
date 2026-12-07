@@ -433,7 +433,7 @@ test('SETUP: one detail at a time — time range, repeat, how long, note; breaks
   assert.equal(new Date(get('Job').dueEnd).getHours(), 19);
   assert.equal(get('Tea break').parentId, get('Job').id);
   r = say('mark job done');                        // a repeating range keeps its length
-  assert.equal(r.say, 'Done for today! Next: tomorrow at 10 AM to 7 PM.');
+  assert.equal(r.say, 'Done for today! Next: tomorrow from 10 AM to 7 PM.');
 
   // long task (8 hours) gets breaks offered too; a short one just finishes
   say('add study 9 to 5 pm');
@@ -443,14 +443,14 @@ test('SETUP: one detail at a time — time range, repeat, how long, note; breaks
   r = say('no');
   assert.match(r.say, /^You already have "Job"/);  // tomorrow's Job (today's is done) overlaps
   r = say('no');                                   // keep both
-  assert.equal(r.say, 'Sure, I kept both. Done! "Study" is on your list for tomorrow at 9 AM to 5 PM.');
+  assert.equal(r.say, 'Sure, I kept both. Done! "Study" is on your list for tomorrow from 9 AM to 5 PM.');
   say('add buy milk tomorrow');
   r = say('bas');
   assert.equal(r.say, 'Done! "Buy milk" is on your list for tomorrow.');
 
   say('add shift');
   r = say('kal 10 baje se 7 baje tak');
-  assert.match(r.say, /tomorrow at 10 AM to 7 PM/);
+  assert.match(r.say, /tomorrow from 10 AM to 7 PM/);
 });
 
 test('MEMORY & HOLIDAYS: "this task" survives a refresh; holidays skip a day for a task and its breaks', () => {
@@ -505,7 +505,7 @@ test('CORRECTIONS, PAST DATES, CLASHES: fix what you said; nothing in the past; 
   r = say('no, 10 am to 7 pm');                    // not "no": a correction of the time, then the day again
   assert.equal(r.say, 'No problem, changed it to 10 AM to 7 PM. "Job" from 10 AM to 7 PM: tomorrow, another day, or every day?');
   r = say('tomorrow');
-  assert.equal(r.say, "Got it, tomorrow at 10 AM to 7 PM. Anything else you'd like to add?");
+  assert.equal(r.say, "Got it, tomorrow from 10 AM to 7 PM. Anything else you'd like to add?");
   r = say('sorry i meant every weekday');
   assert.equal(r.say, "No problem, it now repeats every weekday from 10 AM to 7 PM. Anything else you'd like to add?");
   say('that is it');
@@ -539,7 +539,7 @@ test('CORRECTIONS, PAST DATES, CLASHES: fix what you said; nothing in the past; 
   // a clash with a task of similar size: offer the next free time
   say('add dentist tomorrow 1:30 pm');
   r = say('no');
-  assert.equal(r.say, 'You already have "Meeting" tomorrow at 1 PM to 2 PM. Should I move "Dentist" to tomorrow at 2 PM?');
+  assert.equal(r.say, 'You already have "Meeting" tomorrow from 1 PM to 2 PM. Should I move "Dentist" to tomorrow at 2 PM?');
   r = say('yes');
   assert.equal(r.say, 'Done! "Dentist" is on your list for tomorrow at 2 PM.');
 
@@ -549,7 +549,7 @@ test('CORRECTIONS, PAST DATES, CLASHES: fix what you said; nothing in the past; 
   assert.equal(get('Tea break').parentId, get('Job').id);
   assert.equal(get('Tea break').repeat, 'weekdays');
   r = say('add lunch break to job at 1 to 1:30');  // clashes with the meeting -> asks
-  assert.equal(r.say, 'You already have "Meeting" tomorrow at 1 PM to 2 PM. Should I move "Lunch break" to tomorrow at 2:30 PM to 3 PM?');
+  assert.equal(r.say, 'You already have "Meeting" tomorrow from 1 PM to 2 PM. Should I move "Lunch break" to tomorrow from 2:30 PM to 3 PM?');
   r = say('no');
   assert.equal(r.say, 'Sure, I kept both. Done! I made time for "Lunch break" in "Job", every weekday from 1 PM to 1:30 PM.');
 });
@@ -808,7 +808,7 @@ test('UNDO: puts back the last change (done, delete, add), step by step', () => 
   const { say, store } = listSetup();
   say('milk done');
   assert.equal(store.all().find((t) => t.title === 'Buy milk').completed, true);
-  assert.equal(say('undo'), 'Done, I undid marking "Buy milk" done.');
+  assert.equal(say('undo'), 'Undone. "Buy milk" is no longer marked done.');
   assert.equal(store.all().find((t) => t.title === 'Buy milk').completed, false);
   say('delete call mom'); say('yes');
   assert.ok(!store.all().some((t) => t.title === 'Call mom'));
@@ -828,12 +828,12 @@ test('ASK THE ASSISTANT: plan my day, best time, free time, clashes, progress, t
   assert.equal(say('what should i do today'), 'Today you have "Work" at 11 AM to 6 PM, "Meeting" at 3 PM to 4 PM, "Dentist" at 3:30 PM and "Call mom" at 7 PM. ' +
     'You\'re free 10 AM to 11 AM and 6 PM to 7 PM, a good time for "Buy groceries". Coming up: "Pay electricity bill", before Monday.');
   assert.equal(say('which time is good for gym'), 'A good time for "Gym" is today from 6 PM to 7 PM, a good time to work out. Should I add it then?');
-  assert.equal(say('yes'), 'Done! "Gym" is set for today at 6 PM to 7 PM.');
+  assert.equal(say('yes'), 'Done! "Gym" is set for today from 6 PM to 7 PM.');
   assert.equal(say('when am i free today'), 'You are free today from 10 AM to 11 AM, 1 PM to 1:30 PM and 7:30 PM to 10 PM. That is about 4 hours.');
   assert.equal(say('find a slot for 2 hours tomorrow'), 'A good time for 2 hours is tomorrow from 9 AM to 11 AM. Should I add it then?');
   say('no');
   assert.equal(say('any clashes'), '"Meeting" and "Dentist" overlap today at 3:30 PM. Should I move "Dentist" to 10 AM?');
-  assert.equal(say('yes'), 'Done! "Dentist" is set for today at 10 AM to 10:30 AM.');
+  assert.equal(say('yes'), 'Done! "Dentist" is set for today from 10 AM to 10:30 AM.');
   assert.match(say('how am i doing'), /^Nothing finished yet today\. This week: 0 done\. \d+ to do/);
   assert.equal(say('motivate me'), 'Start with the smallest task. A quick win makes the next one easier.');
 });
@@ -886,7 +886,7 @@ test('WAIT, OOPS, NOT YOU: a pause keeps the question; "oops" offers undo; talk 
   assert.equal(say('no'), 'Sure, I\'ll keep it.');                  // "wait" did not answer the question
   say('add call mom today at 6 pm'); say('no');
   assert.equal(say('oops'), 'No problem. Should I undo adding "Call mom"?');
-  assert.equal(say('yes'), 'Done, I undid adding "Call mom".');
+  assert.equal(say('yes'), 'Undone. "Call mom" is removed.');
   assert.match(say('are you coming to dinner'), /^Sorry, I didn't get that/);
   say('gym at 7 am');
   assert.equal(say('i was talking to someone else'), "No problem, I ignored that and took back adding \"Gym\".");

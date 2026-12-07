@@ -191,7 +191,7 @@
     ui.log.innerHTML = '';
     (all ? turns : turns.slice(0, -1)).forEach(function (t) {
       if (t.you && t.you !== '✋') ui.log.appendChild(bubble('me', t.you));
-      ui.log.appendChild(bubble('bot', t.bot, !t.you ? '🔔 Reminder' : t.you === '✋' ? '✋ By hand' : ''));
+      ui.log.appendChild(bubble('bot', t.bot, !t.you ? '🔔 Reminder' : t.you === '✋' ? '✋ ' + (t.tag || 'By hand') : ''));
     });
   }
   function chatStarted() { if (thread) thread.classList.remove('is-empty'); }
@@ -204,13 +204,13 @@
     };
     requestAnimationFrame(go); setTimeout(go, 60);
   }
-  function addLog(you, bot) {
-    turns.push({ you: you, bot: bot });
+  function addLog(you, bot, tag) {
+    turns.push({ you: you, bot: bot, tag: tag });
     if (turns.length > 60) turns.shift();
     liveMoved = false;
     renderLog(false);
     if (heardMsg) heardMsg.hidden = !you || you === '✋';
-    ui.replyBubble.dataset.tag = !you ? '🔔 Reminder' : you === '✋' ? '✋ By hand' : '';
+    ui.replyBubble.dataset.tag = !you ? '🔔 Reminder' : you === '✋' ? '✋ ' + (tag || 'By hand') : '';
     chatStarted(); scrollChat();
     drawSimpleAssist();
   }
@@ -225,11 +225,11 @@
       document.getElementById('sassist-more').hidden = true;
       return;
     }
-    document.getElementById('sassist-you').textContent = !last.you ? '🔔 Reminder' : last.you === '✋' ? '✋ By hand' : last.you;
+    document.getElementById('sassist-you').textContent = !last.you ? '🔔 Reminder' : last.you === '✋' ? '✋ ' + (last.tag || 'By hand') : last.you;
     var log = document.getElementById('sassist-log'); log.innerHTML = '';
     turns.slice(-9, -1).forEach(function (t) {
       var li = document.createElement('li');
-      var y = document.createElement('span'); y.className = 'sl-you'; y.textContent = !t.you ? '🔔' : t.you === '✋' ? '✋ By hand' : t.you;
+      var y = document.createElement('span'); y.className = 'sl-you'; y.textContent = !t.you ? '🔔' : t.you === '✋' ? '✋ ' + (t.tag || 'By hand') : t.you;
       var r = document.createElement('span'); r.className = 'sl-bot'; r.textContent = t.bot;
       li.appendChild(y); li.appendChild(r); log.appendChild(li);
     });
@@ -809,13 +809,22 @@
 
   /* ---------- changes by hand: click the circle, Edit, Delete ---------- */
 
+  // what was tapped, shown as the user's side of the chat ("✋ Logged in", "✋ Marked done")
+  function tapLabel(a, tk) {
+    var t = a && a.type;
+    var L = { login: 'Logged in', logout: 'Logged out', toggle: tk && tk.completed ? 'Marked not done' : 'Marked done', undoToday: 'Not done today',
+      miss: 'Marked missed', extend: 'More time', delete: 'Deleted', edit: 'Edited', add: 'Added a task', makeUp: 'Added missed days',
+      addBreak: 'Added a break', removeBreak: 'Removed a break', offRule: 'Days off', holiday: 'Holiday' };
+    if (t === 'done') return a.late ? 'Done (late)' : 'Marked done';
+    return L[t] || 'Tapped';
+  }
   function runManual(action) {
     var tk = action && action.id && store.get(action.id), tkTitle = tk ? tk.title : undefined;
     var res = assistant.manual(action);
     logHist('button', { action: action && action.type, task: tkTitle, days: action && action.days, reply: res.say });
     lastResult = { changedId: res.changedId || null, highlightIds: res.highlightIds || [] };
     showReply(res.say, res.kind);
-    addLog('✋', res.say);
+    addLog('✋', res.say, tapLabel(action, tk));
     render();
     if (res.undoable) popup({ say: res.say, undoable: true, reminder: false });
     return res;
@@ -2013,6 +2022,29 @@
       return { label: d.toLocaleDateString('en-US', thisYear ? { month: 'short' } : { month: 'short', year: 'numeric' }), n: by[m] };
     });
   }
+  // logged in, tapped before the end time: "Work ends at 7 PM. Log out early?"
+  function logoutMenu(anchor, task, endD) {
+    closeStatusMenu();
+    var m = document.createElement('div'); m.className = 'status-menu makeup-menu logout-menu'; m.setAttribute('role', 'dialog');
+    var head = document.createElement('p'); head.className = 'sm-head';
+    head.textContent = '"' + task.title + '" ends at ' + clockOf(endD) + '. Log out early?';
+    m.appendChild(head);
+    var sub = document.createElement('p'); sub.className = 'sm-sub'; sub.textContent = 'Early = complete, but short time (yellow).'; m.appendChild(sub);
+    var row = document.createElement('div'); row.className = 'mu-acts';
+    var yes = document.createElement('button'); yes.type = 'button'; yes.className = 'btn primary lo-yes'; yes.textContent = 'Log out early';
+    yes.addEventListener('click', function () { closeStatusMenu(); runManual({ type: 'logout', id: task.id }); });
+    var no = document.createElement('button'); no.type = 'button'; no.className = 'btn ghost lo-no'; no.textContent = 'Not now';
+    no.addEventListener('click', function () { closeStatusMenu(); anchor.focus(); });
+    row.appendChild(yes); row.appendChild(no); m.appendChild(row);
+    document.body.appendChild(m);
+    var r = anchor.getBoundingClientRect();
+    m.style.left = Math.min(window.innerWidth - m.offsetWidth - 8, Math.max(8, r.left - 6)) + 'px';
+    var top = r.bottom + 6;
+    if (top + m.offsetHeight > window.innerHeight - 8) top = Math.max(8, r.top - m.offsetHeight - 6);
+    m.style.top = top + 'px';
+    no.focus();                                    // the safe choice has the focus
+    m.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeStatusMenu(); anchor.focus(); } });
+  }
   // "3 missed days" on a goal: ask, then add them after its last day
   function makeUpMenu(anchor, task, n) {
     closeStatusMenu();
@@ -2119,7 +2151,8 @@
       if (isShift && !passed && !doneTodayRoutine) {          // a shift: log in, then log out at its end
         e.preventDefault();
         if (!loggedIn) { runManual({ type: 'login', id: task.id }); return; }
-        runManual({ type: 'logout', id: task.id });                   // before the end too: complete, short time (yellow)
+        if (now < endD) { logoutMenu(cb, task, endD); return; }     // before the end: ask first (log out early = short time)
+        runManual({ type: 'logout', id: task.id });
         return;
       }
       if (!passed) return;                                   // due now: a plain tick
@@ -2133,7 +2166,7 @@
       statusMenu(cb, task, missedNow && !(task.repeat && absent));   // a routine shift missed: Done (late) or Missed
     });
     if (tooEarly) cb.title = 'Not yet: it can be ticked from ' + (task.dueHasTime ? 'its time' : 'its day');
-    else if (loggedIn) cb.title = 'Logged in at ' + clockOf(loginD) + (now < endD ? ': log out from ' + clockOf(endD) + ' (earlier = short time)' : ': tap to log out');
+    else if (loggedIn) cb.title = 'Logged in at ' + clockOf(loginD) + (now < endD ? ': log out at ' + clockOf(endD) + ' (it asks before an early log out)' : ': tap to log out');
     else if (isShift && !task.completed && !doneTodayRoutine && !passed) cb.title = 'Tap to log in';
     if (loggedIn) cb.setAttribute('aria-label', 'Logged in: ' + task.title);
     cb.addEventListener('change', function () {

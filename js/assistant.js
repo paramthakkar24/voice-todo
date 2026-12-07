@@ -162,11 +162,13 @@
     }
     // "tomorrow at 10 AM to 7 PM"
     function endText(o) { return o.dueEnd && o.dueHasTime ? ' to ' + nlu.formatTime(new Date(o.dueEnd)) : ''; }
-    function whenOf(d) { return i18n.formatDue(d.due, d.dueHasTime, now(), rl()) + endText(d); }
+    // "tomorrow at 10 AM" + " to 7 PM" reads "tomorrow from 10 AM to 7 PM"
+    function withEnd(f, d) { var e = endText(d); return e ? f.replace(/ at (?!.* at )/, ' from ') + e : f; }
+    function whenOf(d) { return withEnd(i18n.formatDue(d.due, d.dueHasTime, now(), rl()), d); }
     // date/time only (no repeat details) — for lists and "which one?", to keep replies short
     function whenShort(task) {
       if (!task.due) return '';
-      return (task.deadline && !task.repeat ? task.deadline + ' ' : '') + i18n.formatDue(task.due, task.dueHasTime, now(), rl()) + endText(task);
+      return (task.deadline && !task.repeat ? task.deadline + ' ' : '') + withEnd(i18n.formatDue(task.due, task.dueHasTime, now(), rl()), task);
     }
 
     function reply(say, extra) {
@@ -1756,7 +1758,7 @@
     }
 
     /** A shift (10 AM - 7 PM): log in from its start (late after 15 min), log out from its end = done. */
-    function shiftClock(d) { return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); }
+    function shiftClock(d) { return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(':00 ', ' '); }
     function shiftEnd0(task) {
       var st = new Date(task.due), e = new Date(task.dueEnd);
       return new Date(st.getTime() + (((e.getHours() * 60 + e.getMinutes()) - (st.getHours() * 60 + st.getMinutes()) + 1440) % 1440) * 60e3);
@@ -1766,7 +1768,10 @@
       var at = now(), late = !!(task.due && at - new Date(task.due) > 15 * 60e3);
       store.update(task.id, { loginAt: at.toISOString(), loginLate: late }, at);
       resetView();
-      return reply('Logged in to "' + task.title + '" at ' + shiftClock(at) + (late ? ' (late)' : '') + '. Log out from ' + shiftClock(shiftEnd0(task)) + '.',
+      var ends = shiftClock(shiftEnd0(task));
+      return reply(late
+        ? 'Logged in to "' + task.title + '" at ' + shiftClock(at) + '. That\'s late: it started at ' + shiftClock(new Date(task.due)) + '. It ends at ' + ends + '.'
+        : 'Logged in to "' + task.title + '" at ' + shiftClock(at) + '. Have a good one! It ends at ' + ends + '.',
         { kind: 'success', changedId: task.id });
     }
     function doLogout(task) {
@@ -1777,8 +1782,14 @@
       var t2 = store.get(task.id);
       var lateWhy = early ? 'short' : lateIn ? 'late' : '';
       if (t2) store.update(task.id, task.repeat ? { loginAt: null, loginLate: false, lastDoneLate: late, lastDoneWhy: lateWhy } : { loginAt: null, loginLate: false, lateDone: late, lateWhy: lateWhy }, now());
-      var why = lateIn && early ? 'logged in late at ' + inAt + ', out early at ' + outAt : lateIn ? 'logged in at ' + inAt : 'logged out early at ' + outAt;
-      res.say = 'Logged out. ' + (late ? 'Complete, but ' + (early ? 'short time' : 'late') + ' (' + why + '). ' : '') + res.say;
+      var endsAt = task.due && task.dueEnd ? shiftClock(shiftEnd0(task)) : '';
+      var next = /Next: .*$/.exec(res.say);                    // an every-day task: when the next one is
+      var say;
+      if (early && lateIn) say = 'Logged out of "' + task.title + '" at ' + outAt + ', before ' + endsAt + ', and the login was late (' + inAt + '). Marked complete, with short time.';
+      else if (early) say = 'Logged out of "' + task.title + '" at ' + outAt + ', before ' + endsAt + '. Marked complete, with short time.';
+      else if (lateIn) say = 'Logged out of "' + task.title + '". Marked complete, but late: you logged in at ' + inAt + '.';
+      else say = 'Logged out of "' + task.title + '" at ' + outAt + '. Complete, well done!';
+      res.say = say + (next ? ' ' + next[0] : '');
       return res;
     }
 

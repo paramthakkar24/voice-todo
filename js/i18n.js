@@ -105,8 +105,8 @@
       nextUndated: function (p) { return 'Nothing is scheduled. You could do ' + q(p.title) + ', it has no date.'; },
       nothingNext: function () { return "Nothing's coming up. Your list is clear!"; },
       nothingToUndo: function () { return "There's nothing to undo."; },
-      remindersOff: function () { return 'Done, reminders are off. I will still ask if you finished a task after its time. Say "turn on reminders" to get them back.'; },
-      remindersOn: function (p) { return 'Reminders are on. I will remind you ' + p.n + ' minutes before, and when it is time.'; },
+      remindersOff: function () { return 'Done, reminders are off. Say "turn on reminders" whenever you want them back.'; },
+      remindersOn: function (p) { return 'Reminders are on. I\'ll remind you ' + p.n + ' minutes before, and again when it\'s time.'; },
       remindTaskOff: function (p) { return 'Got it, no more reminders for ' + q(p.title) + '.'; },
       remindTaskOn: function (p) { return 'Sure, I\'ll remind you about ' + q(p.title) + ' again.'; },
       remindLeadSet: function (p) { return 'Sure, I\'ll remind you ' + p.n + ' minutes before.'; },
@@ -182,7 +182,21 @@
       },
       tipLate: function (p) { return 'Start with ' + q(p.title) + ', it is late.'; },
       tipSay: function (p) { return p.tip; },
-      undone: function (p) { return 'Done, I undid ' + (/^(?:adding|deleting|marking|reopening|changing) /.test(p.what) ? p.what : 'that: "' + p.what + '"') + '.'; },
+      undone: function (p) {
+        // say what is true now: '"Work" is no longer marked done', not 'I undid marking "Work" done'
+        var w = p.what || '', m;
+        var say = function (part) {
+          if ((m = /^marking (".*") done$/.exec(part))) return m[1] + ' is no longer marked done';
+          if ((m = /^adding (".*")$/.exec(part))) return m[1] + ' is removed';
+          if ((m = /^deleting (".*")$/.exec(part))) return m[1] + ' is back on your list';
+          if ((m = /^reopening (".*")$/.exec(part))) return m[1] + ' is marked done again';
+          if ((m = /^changing (".*")$/.exec(part))) return m[1] + ' is back to how it was';
+          return null;
+        };
+        var parts = w.split(/ and (?=adding |deleting |marking |reopening |changing )/).map(say);
+        if (w && parts.every(Boolean)) return 'Undone. ' + parts.join(', and ').replace(/^"/, '"') + '.';
+        return 'Okay, I took that back: "' + w + '".';
+      },
       noneThatDay: function (p) { return 'No tasks for ' + p.day + '.'; },
       searchFound: function (p) { return (p.n === 1 ? 'I found one: ' : 'I found ' + p.n + ': ') + p.list + '.'; },
       more: function (p) { return '; and ' + p.n + ' more'; },
